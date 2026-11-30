@@ -32,7 +32,7 @@
 #include "settings.h"
 #include "util.h"
 
-#define SCE_KERNEL_ERROR_EVF_MULTI 0x800280E4
+#define SCE_KERNEL_ERROR_EVF_MULTI 0x800280E2
 
 /* Provided by SceKernelThreadMgr.c in the full build; the standalone sync test
    links without it. */
@@ -561,6 +561,16 @@ static int event_flag_wait(VitaEventFlagInfo *evf, uint32_t bits, SceUInt wait,
             if (out_bits)
                 *out_bits = evf->pattern;
             result = SCE_KERNEL_ERROR_WAIT_DELETE;
+            break;
+        }
+        /* A flag created without SCE_EVENT_WAITMULTIPLE is single-waiter:
+           firmware rejects a second simultaneous wait/poll with EVF_MULTI
+           even when the pattern already matches. Titles use that rejection
+           to arbitrate between a producer polling and a worker waiting. */
+        if (!(evf->attr & SCE_EVENT_WAITMULTIPLE) && evf->waiting > 0) {
+            if (out_bits)
+                *out_bits = evf->pattern;
+            result = SCE_KERNEL_ERROR_EVF_MULTI;
             break;
         }
         if (event_flag_matches(evf, bits, wait)) {
