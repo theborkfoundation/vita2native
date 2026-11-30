@@ -99,8 +99,9 @@ default display name.
 If a title folder contains an optional `v2n.toml`, the launcher reads `name`,
 `description`, `category`, `rating`, `art` (or `hero`), `boxart` (or `cover`),
 and `screenshots` (string or array of strings), either as top-level keys or
-under `[meta]` / `[game]` and `[media]`. Image fields accept glob patterns
-(`*`, `?`, `**`) relative to the title directory.
+under `[meta]` / `[game]` and `[media]`, plus per-game overrides under
+`[settings]` (`auto_frame_skip` and `auto_render_scale` booleans). Image fields
+accept glob patterns (`*`, `?`, `**`) relative to the title directory.
 `loader` is retained for launching titles from Game Info (currently a placeholder). The optional logo replaces the built-in mark on the splash and
 header, retaining its aspect ratio. If it cannot be loaded, the launcher shows a
 warning and uses the built-in mark. LunaSVG supports many SVG features, though
@@ -127,7 +128,8 @@ also writes diagnostics to the application console.
 - A / Enter / Space: select. B / Escape / Backspace: back; on Games, exit.
 - On the home screen, left/right cycle through recent games (up to 8 titles). Down moves to the two action cards; left/right select a card and up returns to recent games. Selecting a game opens Game Info.
 - In All Games, navigate the 2-column scrollable grid with the D-pad or arrows; A opens Game Info and B or Escape returns to the home screen.
-- In Game Info, Up/Down move focus between `PLAY` and the `Screenshots` strip, Left/Right cycle screenshots, A triggers `PLAY` (currently a placeholder notification), and B or Escape returns to the previous screen.
+- In Game Info, Left/Right move between `PLAY` and `GAME SETTINGS`, Down moves to the `Screenshots` strip (where Left/Right cycle screenshots), A triggers the selected action, and B or Escape returns to the previous screen.
+- In Game Settings, Up/Down select a setting row, A (or Left/Right) toggles the switch and saves `v2n.toml`, and B or Escape returns to Game Info.
 - The picker shows directories and matching files; select `..` to go up.
 
 SDL game controllers are supported, including hot-plugging. Unmapped joysticks

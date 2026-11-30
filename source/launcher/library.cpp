@@ -186,6 +186,34 @@ std::string read_string_value(const toml::node *node)
     return {};
 }
 
+bool read_bool_setting(const toml::table &root, const char *key, const char *alias)
+{
+    auto lookup = [&](const char *name) -> const toml::node * {
+        if (!name)
+            return nullptr;
+        if (const auto *t = root.get_as<toml::table>("settings")) {
+            if (const auto *n = t->get(name))
+                return n;
+        }
+        if (const auto *t = root.get_as<toml::table>("game")) {
+            if (const auto *n = t->get(name))
+                return n;
+        }
+        return root.get(name);
+    };
+
+    const toml::node *node = lookup(key);
+    if (!node)
+        node = lookup(alias);
+    if (!node)
+        return false;
+    if (auto b = node->value<bool>())
+        return *b;
+    if (auto i = node->value<int64_t>())
+        return *i != 0;
+    return false;
+}
+
 void append_media_field(const fs::path &game_dir, const toml::node *node,
                         std::vector<fs::path> &dest)
 {
@@ -312,6 +340,9 @@ void load_metadata(GameEntry &entry)
             entry.icon = std::move(icon);
         append_media_field(entry.dir, find_key(root, "media", "game", "screenshots"),
                            entry.screenshots);
+        entry.settings.auto_frame_skip = read_bool_setting(root, "auto_frame_skip", "auto_frameskip");
+        entry.settings.auto_render_scale =
+            read_bool_setting(root, "auto_render_scale", "auto_render_scaling");
     } catch (const std::exception &err) {
         fprintf(stderr, "Could not parse %s: %s\n", toml_path.string().c_str(), err.what());
     }
@@ -356,6 +387,74 @@ std::vector<GameEntry> scan_games(const fs::path &games_path)
         return a.title_id < b.title_id;
     });
     return games;
+}
+
+bool save_game_settings(const GameEntry &entry, std::string &error_out)
+{
+    error_out.clear();
+    if (entry.dir.empty()) {
+        error_out = "Game directory is missing.";
+        return false;
+    }
+
+    std::error_code ec;
+    const fs::path toml_path = entry.dir / "v2n.toml";
+    toml::table root;
+    if (fs::exists(toml_path, ec)) {
+        if (!fs::is_regular_file(toml_path, ec)) {
+            error_out = "v2n.toml is not a regular file.";
+            return false;
+        }
+        try {
+            root = toml::parse_file(toml_path.string());
+        } catch (const std::exception &err) {
+            error_out = std::string("Could not parse v2n.toml: ") + err.what();
+            return false;
+        }
+    }
+
+    if (root.contains("settings") && !root["settings"].is_table()) {
+        error_out = "v2n.toml: [settings] must be a table.";
+        return false;
+    }
+    if (!root.contains("settings"))
+        root.insert_or_assign("settings", toml::table{});
+
+    auto &settings = *root["settings"].as_table();
+    settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
+    settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
+    settings.erase("auto_frameskip");
+    settings.erase("auto_render_scaling");
+
+    std::ostringstream oss;
+    oss << root << "\n";
+    const std::string text = oss.str();
+
+    const fs::path tmp_path = entry.dir / "v2n.toml.tmp";
+    {
+        std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error_out = "Could not open v2n.toml for writing.";
+            return false;
+        }
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        out.flush();
+        if (!out) {
+            error_out = "Could not write v2n.toml.";
+            out.close();
+            fs::remove(tmp_path, ec);
+            return false;
+        }
+    }
+
+    fs::rename(tmp_path, toml_path, ec);
+    if (ec) {
+        error_out = "Could not save v2n.toml: " + ec.message();
+        std::error_code rm_ec;
+        fs::remove(tmp_path, rm_ec);
+        return false;
+    }
+    return true;
 }
 
 std::vector<fs::path> gallery_media(const GameEntry &entry)

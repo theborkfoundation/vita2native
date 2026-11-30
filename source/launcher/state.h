@@ -21,7 +21,8 @@ enum class Screen {
     Home,
     WebUI,
     AllGames,
-    GameInfo
+    GameInfo,
+    GameSettings
 };
 enum class HomeFocus {
     RecentGames,
@@ -45,7 +46,13 @@ struct ImportHistoryEntry {
 };
 enum class GameInfoFocus {
     Play,
+    Settings,
     Screenshots
+};
+
+struct LaunchRequest {
+    fs::path eboot;
+    GameSettings settings;
 };
 enum class ConfirmKind {
     None,
@@ -103,6 +110,9 @@ struct State {
     int all_focus = 0;
     int info_game = 0;
     int screenshot_index = 0;
+    int game_settings_focus = 0;
+    int settings_revision = 0;
+    static constexpr int game_setting_count = 2;
     int previous = 0;
     int direction = 0;
     float motion_from = 0.0f;
@@ -124,7 +134,7 @@ struct State {
     uint64_t active_import_id = 0;
     std::string message;
     std::string toast;
-    std::optional<fs::path> launch_eboot;
+    std::optional<LaunchRequest> launch_request;
     ToastKind toast_kind = ToastKind::Info;
     Uint32 toast_start = 0;
     Uint32 toast_hide_start = 0;
@@ -139,6 +149,8 @@ struct State {
     void refresh_games();
     void change_screen(Screen next);
     void open_game_info(int index, Screen return_to);
+    void open_game_settings();
+    void set_game_setting(int index, std::optional<bool> value);
     void set_home_focus(HomeFocus next);
     void set_confirm(ConfirmKind next);
     void show_toast(std::string text, ToastKind kind = ToastKind::Info);
@@ -159,10 +171,11 @@ struct State {
     // between events without repeatedly rendering on software-backed devices.
     auto visible_state() const
     {
-        return std::make_tuple(games_revision, screen, home_focus, all_focus, info_focus,
-                               info_game, screenshot_index, selected, confirm, message, toast,
-                               toast_kind, toast_hide_start != 0, import_running(),
-                               web_server_running(), web_server_url());
+        return std::make_tuple(games_revision, settings_revision, screen, home_focus, all_focus,
+                               info_focus, info_game, screenshot_index, game_settings_focus,
+                               selected, confirm, message, toast, toast_kind,
+                               toast_hide_start != 0, import_running(), web_server_running(),
+                               web_server_url());
     }
 
   private:
@@ -174,5 +187,6 @@ struct State {
     void handle_all_games(Action action);
     void handle_web_ui(Action action);
     void handle_game_info(Action action);
+    void handle_game_settings(Action action);
 };
 } // namespace launcher

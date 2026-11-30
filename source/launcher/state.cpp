@@ -61,6 +61,42 @@ void State::open_game_info(int index, Screen return_to)
     change_screen(Screen::GameInfo);
 }
 
+void State::open_game_settings()
+{
+    if (info_game < 0 || info_game >= static_cast<int>(games.size()))
+        return;
+    game_settings_focus = 0;
+    change_screen(Screen::GameSettings);
+}
+
+void State::set_game_setting(int index, std::optional<bool> value)
+{
+    if (info_game < 0 || info_game >= static_cast<int>(games.size()))
+        return;
+    auto &game = games[info_game];
+    bool *field = nullptr;
+    if (index == 0)
+        field = &game.settings.auto_frame_skip;
+    else if (index == 1)
+        field = &game.settings.auto_render_scale;
+    else
+        return;
+
+    const bool next = value.has_value() ? *value : !*field;
+    if (next == *field)
+        return;
+
+    const bool prev = *field;
+    *field = next;
+    std::string err;
+    if (!save_game_settings(game, err)) {
+        *field = prev;
+        show_toast(err.empty() ? "Could not save game settings." : err, ToastKind::Error);
+        return;
+    }
+    ++settings_revision;
+}
+
 void State::set_home_focus(HomeFocus next)
 {
     if (home_focus != next) {
@@ -219,14 +255,22 @@ void State::handle_game_info(Action action)
     const int shot_count = static_cast<int>(gallery_media(game).size());
 
     if (action == Action::Up) {
-        info_focus = GameInfoFocus::Play;
+        if (info_focus == GameInfoFocus::Screenshots)
+            info_focus = GameInfoFocus::Play;
     } else if (action == Action::Down && shot_count > 0) {
         info_focus = GameInfoFocus::Screenshots;
-    } else if (action == Action::Left && info_focus == GameInfoFocus::Screenshots && shot_count > 0) {
-        screenshot_index = std::max(0, screenshot_index - 1);
-    } else if (action == Action::Right && info_focus == GameInfoFocus::Screenshots &&
-               shot_count > 0) {
-        screenshot_index = std::min(shot_count - 1, screenshot_index + 1);
+    } else if (action == Action::Left) {
+        if (info_focus == GameInfoFocus::Settings)
+            info_focus = GameInfoFocus::Play;
+        else if (info_focus == GameInfoFocus::Screenshots && shot_count > 0)
+            screenshot_index = std::max(0, screenshot_index - 1);
+    } else if (action == Action::Right) {
+        if (info_focus == GameInfoFocus::Play)
+            info_focus = GameInfoFocus::Settings;
+        else if (info_focus == GameInfoFocus::Screenshots && shot_count > 0)
+            screenshot_index = std::min(shot_count - 1, screenshot_index + 1);
+    } else if (action == Action::Select && info_focus == GameInfoFocus::Settings) {
+        open_game_settings();
     } else if (action == Action::Select && info_focus == GameInfoFocus::Play) {
 #ifdef __APPLE__
         show_toast("Launching is not supported on macOS.", ToastKind::Info);
@@ -241,9 +285,24 @@ void State::handle_game_info(Action action)
             show_toast("Could not find eboot.bin.", ToastKind::Error);
             return;
         }
-        launch_eboot = game.eboot;
+        launch_request = LaunchRequest{ game.eboot, game.settings };
         running = false;
 #endif
+    }
+}
+
+void State::handle_game_settings(Action action)
+{
+    if (action == Action::Up) {
+        game_settings_focus = std::max(0, game_settings_focus - 1);
+    } else if (action == Action::Down) {
+        game_settings_focus = std::min(game_setting_count - 1, game_settings_focus + 1);
+    } else if (action == Action::Left) {
+        set_game_setting(game_settings_focus, false);
+    } else if (action == Action::Right) {
+        set_game_setting(game_settings_focus, true);
+    } else if (action == Action::Select) {
+        set_game_setting(game_settings_focus, std::nullopt);
     }
 }
 
@@ -272,6 +331,9 @@ void State::action(Action action)
     if (action == Action::Back) {
         if (screen == Screen::Home) {
             set_confirm(ConfirmKind::Quit);
+        } else if (screen == Screen::GameSettings) {
+            info_focus = GameInfoFocus::Settings;
+            change_screen(Screen::GameInfo);
         } else if (screen == Screen::GameInfo) {
             change_screen(info_return_screen);
             if (info_return_screen == Screen::Home) {
@@ -300,6 +362,9 @@ void State::action(Action action)
         break;
     case Screen::GameInfo:
         handle_game_info(action);
+        break;
+    case Screen::GameSettings:
+        handle_game_settings(action);
         break;
     }
 }

@@ -139,6 +139,15 @@ struct ScreenshotCard {
     std::shared_ptr<ImageBuffer> art_ref;
 };
 
+struct GameSettingRow {
+    lv_obj_t *root = nullptr;
+    lv_obj_t *title = nullptr;
+    lv_obj_t *subtitle = nullptr;
+    lv_obj_t *switch_track = nullptr;
+    lv_obj_t *switch_thumb = nullptr;
+    lv_obj_t *border = nullptr;
+};
+
 struct ConfirmModal {
     lv_obj_t *backdrop = nullptr;
     lv_obj_t *card = nullptr;
@@ -212,11 +221,20 @@ struct Widgets {
     lv_obj_t *info_desc = nullptr;
     lv_obj_t *info_play_btn = nullptr;
     lv_obj_t *info_play_label = nullptr;
+    lv_obj_t *info_settings_btn = nullptr;
+    lv_obj_t *info_settings_label = nullptr;
     lv_obj_t *info_shot_heading = nullptr;
     lv_obj_t *info_shot_count = nullptr;
     lv_obj_t *info_shot_empty = nullptr;
     lv_obj_t *info_shot_strip = nullptr;
     std::vector<ScreenshotCard> info_shots;
+
+    lv_obj_t *settings_layer = nullptr;
+    lv_obj_t *settings_subtitle = nullptr;
+    lv_obj_t *settings_file_badge = nullptr;
+    lv_obj_t *settings_file_label = nullptr;
+    std::array<GameSettingRow, State::game_setting_count> settings_rows;
+    lv_obj_t *settings_note = nullptr;
 
     lv_obj_t *footer_layer = nullptr;
     lv_obj_t *footer_select_icon = nullptr;
@@ -231,7 +249,7 @@ struct Widgets {
 };
 Widgets ui_objs;
 
-enum class ViewMode { None, Error, Splash, Home, AllGames, WebUI, GameInfo };
+enum class ViewMode { None, Error, Splash, Home, AllGames, WebUI, GameInfo, GameSettings };
 ViewMode last_mode = ViewMode::None;
 ConfirmKind last_confirm = ConfirmKind::None;
 int last_games_revision = -1;
@@ -246,10 +264,14 @@ int last_info_revision = -1;
 GameInfoFocus last_info_focus = GameInfoFocus::Play;
 int last_info_shot_idx = -1;
 int info_shot_scroll = 0;
+int last_settings_game = -1;
+int last_settings_revision = -1;
+int last_settings_focus = -1;
 float info_icon_x = 25.0f;
 float info_icon_y = 70.0f;
 std::string last_toast_text;
 ToastKind last_toast_kind = ToastKind::Info;
+std::string last_footer_select;
 std::string last_footer_back;
 
 lv_color_t rgb(int r, int g, int b)
@@ -956,6 +978,14 @@ void create_ui_tree()
     ui_objs.info_play_label =
         make_centered_label(ui_objs.info_play_btn, "PLAY", fonts.bold_16, rgb(14, 28, 35));
 
+    ui_objs.info_settings_btn =
+        make_box(ui_objs.info_layer, 352, 186, 196, 38, rgb(40, 62, 74), 255, 5);
+    lv_obj_set_style_border_color(ui_objs.info_settings_btn, rgb(140, 173, 184), 0);
+    lv_obj_set_style_border_opa(ui_objs.info_settings_btn, 90, 0);
+    lv_obj_set_style_border_width(ui_objs.info_settings_btn, sc_border(1), 0);
+    ui_objs.info_settings_label = make_centered_label(ui_objs.info_settings_btn, "GAME SETTINGS",
+                                                      fonts.bold_16, rgb(225, 236, 239));
+
     ui_objs.info_shot_heading =
         make_label(ui_objs.info_layer, 25, 238, "Gallery", fonts.bold_20, rgb(248, 251, 253));
     ui_objs.info_shot_count =
@@ -974,6 +1004,53 @@ void create_ui_tree()
     ui_objs.info_shot_strip = lv_obj_create(ui_objs.info_layer);
     init_clean_obj(ui_objs.info_shot_strip, 25, 268, 590, 152);
     lv_obj_add_flag(ui_objs.info_layer, LV_OBJ_FLAG_HIDDEN);
+
+    // Game Settings screen
+    ui_objs.settings_layer = lv_obj_create(ui_objs.main_layer);
+    init_clean_obj(ui_objs.settings_layer, 0, 0, 640, 438);
+    ui_objs.settings_subtitle =
+        make_label(ui_objs.settings_layer, 25, 68, "", fonts.reg_16, rgb(174, 193, 201), 485);
+    lv_obj_set_height(ui_objs.settings_subtitle, lv_font_get_line_height(fonts.reg_16));
+    lv_label_set_long_mode(ui_objs.settings_subtitle, LV_LABEL_LONG_MODE_DOTS);
+
+    ui_objs.settings_file_badge =
+        make_box(ui_objs.settings_layer, 0, 66, 0, 26, rgb(135, 174, 185), 35, 13);
+    lv_obj_set_width(ui_objs.settings_file_badge, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(ui_objs.settings_file_badge, sc(11), 0);
+    ui_objs.settings_file_label =
+        make_centered_label(ui_objs.settings_file_badge, "v2n.toml", fonts.bold_14,
+                            rgb(229, 243, 245));
+    lv_obj_align(ui_objs.settings_file_badge, LV_ALIGN_TOP_RIGHT, -sc(25), sc(66));
+
+    {
+        static constexpr const char *kTitles[State::game_setting_count] = {
+            "Auto frame skip",
+            "Auto render scaling",
+        };
+        static constexpr const char *kSubtitles[State::game_setting_count] = {
+            "Skip rendering frames when below 60 Hz to keep game speed",
+            "Render scenes at display resolution before upscaling",
+        };
+        for (int i = 0; i < State::game_setting_count; ++i) {
+            auto &row = ui_objs.settings_rows[i];
+            const float y = 108.0f + i * 100.0f;
+            row.root = make_box(ui_objs.settings_layer, 25, y, 590, 86, rgb(24, 40, 51), 225, 7);
+            row.title = make_label(row.root, 20, 16, kTitles[i], fonts.bold_20,
+                                   rgb(245, 250, 251), 460);
+            row.subtitle = make_label(row.root, 20, 47, kSubtitles[i], fonts.reg_14,
+                                      rgb(164, 188, 196), 470);
+            row.switch_track = make_box(row.root, 514, 28, 56, 30, rgb(42, 66, 80), 255, 15);
+            row.switch_thumb =
+                make_box(row.switch_track, 4, 4, 22, 22, rgb(199, 218, 224), 255, 11);
+            row.border = make_box(row.root, 0, 0, 590, 86, rgb(0, 0, 0), LV_OPA_TRANSP, 7);
+            lv_obj_set_style_border_width(row.border, sc_border(1), 0);
+        }
+    }
+    ui_objs.settings_note =
+        make_label(ui_objs.settings_layer, 25, 310,
+                   "Stored per game in v2n.toml and passed to vita2native on launch.",
+                   fonts.reg_14, rgb(140, 165, 176), 590);
+    lv_obj_add_flag(ui_objs.settings_layer, LV_OBJ_FLAG_HIDDEN);
 
     // Footer
     ui_objs.footer_layer = make_box(ui_objs.main_layer, 0, 438, 640, 42, rgb(12, 26, 35), 250);
@@ -1053,6 +1130,7 @@ void rebuild_game_lists(const State &a)
     all_scroll_row = 0;
     last_all_focus = -1;
     last_info_game = -1;
+    last_settings_game = -1;
     last_games_revision = a.games_revision;
 }
 
@@ -1063,6 +1141,8 @@ void update_header_and_footer(const State &a)
         name = "All Games";
     else if (a.screen == Screen::WebUI)
         name = "Web UI";
+    else if (a.screen == Screen::GameSettings)
+        name = "Game Settings";
     else if (a.screen == Screen::GameInfo) {
         if (a.info_game >= 0 && a.info_game < static_cast<int>(a.games.size()))
             name = a.games[a.info_game].name;
@@ -1074,19 +1154,22 @@ void update_header_and_footer(const State &a)
         last_header_text = std::move(name);
     }
 
+    const char *select = a.screen == Screen::GameSettings ? "TOGGLE" : "SELECT";
     const char *back = a.screen != Screen::Home ? "BACK" : "EXIT";
-    if (last_footer_back != back) {
+    if (last_footer_back != back || last_footer_select != select) {
         lv_point_t back_sz{}, select_sz{};
         lv_text_get_size(&back_sz, back, fonts.bold_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        lv_text_get_size(&select_sz, "SELECT", fonts.bold_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&select_sz, select, fonts.bold_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         const int32_t back_cx = sc(615) - back_sz.x - sc(19);
         const int32_t select_cx = back_cx - sc(11) - sc(22) - select_sz.x - sc(19);
 
         lv_obj_set_pos(ui_objs.footer_select_icon, select_cx - sc(11), sc(10));
         lv_obj_set_pos(ui_objs.footer_select_label, select_cx + sc(19), sc(13));
+        lv_label_set_text(ui_objs.footer_select_label, select);
         lv_obj_set_pos(ui_objs.footer_back_icon, back_cx - sc(11), sc(10));
         lv_obj_set_pos(ui_objs.footer_back_label, back_cx + sc(19), sc(13));
         lv_label_set_text(ui_objs.footer_back_label, back);
+        last_footer_select = select;
         last_footer_back = back;
     }
 }
@@ -1345,15 +1428,17 @@ void sync_game_info(const State &a, Uint32 now)
                        sc(info_icon_y + 8.0f * (1.0f - top_ent)));
 
     if (rebuilt || last_info_focus != a.info_focus) {
-        const bool play_focused = (a.info_focus == GameInfoFocus::Play);
-        lv_obj_set_style_bg_color(ui_objs.info_play_btn,
-                                  play_focused ? rgb(225, 237, 239) : rgb(40, 62, 74), 0);
-        lv_obj_set_style_text_color(ui_objs.info_play_label,
-                                    play_focused ? rgb(14, 28, 35) : rgb(225, 236, 239), 0);
-        lv_obj_set_style_border_color(ui_objs.info_play_btn,
-                                      play_focused ? rgb(248, 252, 255) : rgb(140, 173, 184), 0);
-        lv_obj_set_style_border_opa(ui_objs.info_play_btn, play_focused ? 255 : 90, 0);
-        lv_obj_set_style_border_width(ui_objs.info_play_btn, sc_border(play_focused ? 2 : 1), 0);
+        auto style_action_btn = [](lv_obj_t *btn, lv_obj_t *lbl, bool focused) {
+            lv_obj_set_style_bg_color(btn, focused ? rgb(225, 237, 239) : rgb(40, 62, 74), 0);
+            lv_obj_set_style_text_color(lbl, focused ? rgb(14, 28, 35) : rgb(225, 236, 239), 0);
+            lv_obj_set_style_border_color(btn, focused ? rgb(248, 252, 255) : rgb(140, 173, 184), 0);
+            lv_obj_set_style_border_opa(btn, focused ? 255 : 90, 0);
+            lv_obj_set_style_border_width(btn, sc_border(focused ? 2 : 1), 0);
+        };
+        style_action_btn(ui_objs.info_play_btn, ui_objs.info_play_label,
+                         a.info_focus == GameInfoFocus::Play);
+        style_action_btn(ui_objs.info_settings_btn, ui_objs.info_settings_label,
+                         a.info_focus == GameInfoFocus::Settings);
     }
 
     const int shot_count = static_cast<int>(ui_objs.info_shots.size());
@@ -1391,6 +1476,62 @@ void sync_game_info(const State &a, Uint32 now)
 
     last_info_focus = a.info_focus;
     last_info_shot_idx = a.screenshot_index;
+}
+
+void sync_game_settings(const State &a, Uint32 now)
+{
+    if (a.info_game < 0 || a.info_game >= static_cast<int>(a.games.size()))
+        return;
+    const auto &game = a.games[a.info_game];
+
+    const float head_ent = entrance(a, now);
+    const float head_off = 8.0f * (1.0f - head_ent);
+    set_opa_if_changed(ui_objs.settings_subtitle, opa_from_float(head_ent));
+    set_pos_if_changed(ui_objs.settings_subtitle, sc(25), sc(68.0f + head_off));
+    set_opa_if_changed(ui_objs.settings_file_badge, opa_from_float(head_ent));
+    lv_obj_align(ui_objs.settings_file_badge, LV_ALIGN_TOP_RIGHT, -sc(25), sc(66.0f + head_off));
+
+    const bool changed = (last_settings_game != a.info_game ||
+                          last_settings_revision != a.settings_revision ||
+                          last_settings_focus != a.game_settings_focus ||
+                          last_mode != ViewMode::GameSettings);
+
+    if (last_settings_game != a.info_game || last_mode != ViewMode::GameSettings) {
+        const std::string sub = game.name + " (" + game.title_id + ")";
+        lv_label_set_text(ui_objs.settings_subtitle, sub.c_str());
+    }
+
+    for (int i = 0; i < State::game_setting_count; ++i) {
+        const float show = entrance(a, now, 60 + i * 70);
+        auto &row = ui_objs.settings_rows[i];
+        set_pos_if_changed(row.root, sc(25), sc(108.0f + i * 100.0f + 10.0f * (1.0f - show)));
+        set_opa_if_changed(row.root, opa_from_float(show));
+
+        if (changed) {
+            const bool focused = (a.game_settings_focus == i);
+            const bool enabled =
+                (i == 0) ? game.settings.auto_frame_skip : game.settings.auto_render_scale;
+            lv_obj_set_style_bg_color(row.root, focused ? rgb(30, 50, 63) : rgb(24, 40, 51), 0);
+            lv_obj_set_style_border_color(row.border,
+                                          focused ? rgb(248, 252, 255) : rgb(255, 255, 255), 0);
+            lv_obj_set_style_border_opa(row.border, focused ? 255 : 55, 0);
+            lv_obj_set_style_border_width(row.border, sc_border(focused ? 2 : 1), 0);
+
+            lv_obj_set_style_bg_color(row.switch_track,
+                                      enabled ? rgb(45, 212, 191) : rgb(42, 66, 80), 0);
+            lv_obj_set_style_bg_color(row.switch_thumb,
+                                      enabled ? rgb(255, 255, 255) : rgb(199, 218, 224), 0);
+            set_pos_if_changed(row.switch_thumb, sc(enabled ? 30.0f : 4.0f), sc(4.0f));
+        }
+    }
+
+    const float note_ent = entrance(a, now, 200);
+    set_opa_if_changed(ui_objs.settings_note, opa_from_float(note_ent));
+    set_pos_if_changed(ui_objs.settings_note, sc(25), sc(310.0f + 8.0f * (1.0f - note_ent)));
+
+    last_settings_game = a.info_game;
+    last_settings_revision = a.settings_revision;
+    last_settings_focus = a.game_settings_focus;
 }
 
 void flush_cb(lv_display_t *disp, const lv_area_t *, uint8_t *)
@@ -1523,6 +1664,11 @@ void shutdown()
     last_mode = ViewMode::None;
     last_confirm = ConfirmKind::None;
     last_games_revision = -1;
+    last_settings_game = -1;
+    last_settings_revision = -1;
+    last_settings_focus = -1;
+    last_footer_select.clear();
+    last_footer_back.clear();
 }
 
 void sync(const State &a)
@@ -1539,6 +1685,8 @@ void sync(const State &a)
         mode = ViewMode::WebUI;
     else if (a.screen == Screen::GameInfo)
         mode = ViewMode::GameInfo;
+    else if (a.screen == Screen::GameSettings)
+        mode = ViewMode::GameSettings;
 
     if (mode != last_mode) {
         set_visible(ui_objs.error_layer, mode == ViewMode::Error);
@@ -1549,6 +1697,7 @@ void sync(const State &a)
         set_visible(ui_objs.all_layer, mode == ViewMode::AllGames);
         set_visible(ui_objs.web_layer, mode == ViewMode::WebUI);
         set_visible(ui_objs.info_layer, mode == ViewMode::GameInfo);
+        set_visible(ui_objs.settings_layer, mode == ViewMode::GameSettings);
     }
 
     if (mode == ViewMode::Error) {
@@ -1586,6 +1735,8 @@ void sync(const State &a)
         sync_web_ui(a, now);
     if (mode == ViewMode::GameInfo)
         sync_game_info(a, now);
+    else if (mode == ViewMode::GameSettings)
+        sync_game_settings(a, now);
 
     float toast_p = 0.0f;
     if (!a.toast.empty()) {

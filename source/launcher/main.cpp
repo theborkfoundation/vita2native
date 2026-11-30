@@ -31,6 +31,14 @@ void configure_snapshot(State &state)
         state.screen = Screen::AllGames;
     if (screen && strcmp(screen, "game-info") == 0 && !state.games.empty())
         state.open_game_info(0, Screen::Home);
+    if (screen && strcmp(screen, "game-info-settings") == 0 && !state.games.empty()) {
+        state.open_game_info(0, Screen::Home);
+        state.info_focus = GameInfoFocus::Settings;
+    }
+    if (screen && strcmp(screen, "game-settings") == 0 && !state.games.empty()) {
+        state.open_game_info(0, Screen::Home);
+        state.open_game_settings();
+    }
     if (screen && strcmp(screen, "game-info-toast") == 0 && !state.games.empty()) {
         state.open_game_info(0, Screen::Home);
         const char *kind = getenv("V2N_LAUNCHER_TOAST_KIND");
@@ -88,8 +96,8 @@ void present(SDL_Renderer *renderer, SDL_Texture *texture, bool upload)
     SDL_RenderPresent(renderer);
 }
 
-std::optional<std::filesystem::path> run(SDL_Renderer *renderer, SDL_Texture *texture,
-                                         const ConfigResult &settings, const std::string &warning)
+std::optional<LaunchRequest> run(SDL_Renderer *renderer, SDL_Texture *texture,
+                                   const ConfigResult &settings, const std::string &warning)
 {
     State state(settings.config, settings.error);
     state.message = warning;
@@ -144,7 +152,7 @@ std::optional<std::filesystem::path> run(SDL_Renderer *renderer, SDL_Texture *te
         }
         SDL_Delay(16);
     }
-    return state.launch_eboot;
+    return state.launch_request;
 }
 } // namespace
 
@@ -187,7 +195,7 @@ int main(int, char **)
         out_h = screen_height;
     }
     int result = 0;
-    std::optional<std::filesystem::path> launch_eboot;
+    std::optional<launcher::LaunchRequest> launch;
     std::string logo_warning;
     if (!launcher::ui::initialize(settings.error.empty() ? settings.config.logo_path :
                                                           std::filesystem::path{},
@@ -204,7 +212,7 @@ int main(int, char **)
             fprintf(stderr, "SDL texture: %s\n", SDL_GetError());
             result = 1;
         } else {
-            launch_eboot = run(renderer, texture, settings, logo_warning);
+            launch = run(renderer, texture, settings, logo_warning);
             SDL_DestroyTexture(texture);
         }
         launcher::ui::shutdown();
@@ -212,9 +220,9 @@ int main(int, char **)
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    if (launch_eboot.has_value()) {
+    if (launch.has_value()) {
         std::string loader = settings.config.loader_path.string();
-        std::string eboot = launch_eboot->string();
+        std::string eboot = launch->eboot.string();
         char *args[] = { loader.data(), eboot.data(), nullptr };
         const pid_t pid = fork();
         if (pid < 0) {
@@ -222,6 +230,10 @@ int main(int, char **)
             return 1;
         }
         if (pid == 0) {
+            if (launch->settings.auto_frame_skip)
+                setenv("VITA2NATIVE_VIDEO_FRAME_SKIP", "auto", 1);
+            if (launch->settings.auto_render_scale)
+                setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
             execve(loader.c_str(), args, environ);
             fprintf(stderr, "Failed to launch %s: %s\n", loader.c_str(), strerror(errno));
             _exit(127);
