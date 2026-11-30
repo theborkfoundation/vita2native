@@ -719,6 +719,29 @@ static bool at9_step(RVoice *v)
     }
 
     input = guest_ptr(buffer->buffer) + v->at9_position;
+
+    /* Some titles (Muramasa among them) hand the ATRAC9 decoder a RIFF/WAVE
+       container instead of raw frames. Walk the chunks to `data`; decoding the
+       header as compressed data ends the voice on the first superframe. */
+    if ((uint32_t)buffer->bytes - v->at9_position >= 12 &&
+        memcmp(input, "RIFF", 4) == 0 && memcmp(input + 8, "WAVE", 4) == 0) {
+        uint32_t remaining = (uint32_t)buffer->bytes - v->at9_position;
+        uint32_t skip = 12;
+
+        while (skip + 8 <= remaining) {
+            const uint8_t *chunk = input + skip;
+            const uint32_t size = (uint32_t)chunk[4] | ((uint32_t)chunk[5] << 8) |
+                                  ((uint32_t)chunk[6] << 16) | ((uint32_t)chunk[7] << 24);
+
+            skip += 8;
+            if (memcmp(chunk, "data", 4) == 0)
+                break;
+            skip += size + (size & 1);
+        }
+        v->at9_position += skip;
+        return !v->finished;
+    }
+
     if (Atrac9Decode(v->at9, input, pcm, &used) != 0 || used <= 0) {
         v->finished = true;
         v->playing = false;
