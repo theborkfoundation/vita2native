@@ -35,7 +35,29 @@ void init_argb8888_from_rgba(ImageBuffer &out, int width, int height, const uint
     out.dsc.data_size = static_cast<uint32_t>(out.pixels.size());
     out.dsc.data = out.pixels.data();
 }
+
+bool rasterize_svg_document(const std::unique_ptr<lunasvg::Document> &document, int width,
+                            int height, ImageBuffer &out)
+{
+    if (!document || width <= 0 || height <= 0)
+        return false;
+    auto bitmap = document->renderToBitmap(width, height);
+    if (bitmap.isNull())
+        return false;
+    bitmap.convertToRGBA();
+    init_argb8888_from_rgba(out, width, height, bitmap.data(), bitmap.stride());
+    return true;
+}
 } // namespace
+
+bool load_svg_icon(const char *svg_text, int width, int height, ImageBuffer &out)
+{
+    out.reset();
+    if (!svg_text || width <= 0 || height <= 0)
+        return false;
+    auto document = lunasvg::Document::loadFromData(svg_text);
+    return rasterize_svg_document(document, width, height, out);
+}
 
 bool load_logo(const std::filesystem::path &path, ImageBuffer &out)
 {
@@ -67,12 +89,7 @@ bool load_logo(const std::filesystem::path &path, ImageBuffer &out)
         std::max(1, static_cast<int>(std::round(document->width() / largest * raster_size)));
     const int height =
         std::max(1, static_cast<int>(std::round(document->height() / largest * raster_size)));
-    auto bitmap = document->renderToBitmap(width, height);
-    if (bitmap.isNull())
-        return false;
-    bitmap.convertToRGBA();
-    init_argb8888_from_rgba(out, width, height, bitmap.data(), bitmap.stride());
-    return true;
+    return rasterize_svg_document(document, width, height, out);
 }
 
 } // namespace launcher

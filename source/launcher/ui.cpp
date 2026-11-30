@@ -584,95 +584,30 @@ bool probe_image_size(const fs::path &path, int &w, int &h)
     return stbi_info(path.string().c_str(), &w, &h, nullptr) != 0 && w > 0 && h > 0;
 }
 
-float dist_segment(float px, float py, float ax, float ay, float bx, float by)
-{
-    const float vx = bx - ax, vy = by - ay;
-    const float wx = px - ax, wy = py - ay;
-    const float len2 = vx * vx + vy * vy;
-    const float t = len2 > 0.0f ? std::clamp((wx * vx + wy * vy) / len2, 0.0f, 1.0f) : 0.0f;
-    const float dx = px - (ax + t * vx), dy = py - (ay + t * vy);
-    return std::sqrt(dx * dx + dy * dy);
-}
-
-float dist_cubic(float px, float py, float x0, float y0, float x1, float y1, float x2, float y2,
-                 float x3, float y3)
-{
-    float best = 1e9f;
-    float prev_x = x0, prev_y = y0;
-    constexpr int steps = 16;
-    for (int i = 1; i <= steps; ++i) {
-        const float t = static_cast<float>(i) / steps;
-        const float u = 1.0f - t;
-        const float nx = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
-        const float ny = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
-        best = std::min(best, dist_segment(px, py, prev_x, prev_y, nx, ny));
-        prev_x = nx;
-        prev_y = ny;
-    }
-    return best;
-}
-
-// Rasterizes the 22x22 logical footer button icons at native display scale with 4x4 supersampling.
 void build_footer_icon(ImageBuffer &out, char kind, int size)
 {
-    const float center = size / 2.0f;
-    const float scale = size / 22.0f;
-    constexpr int samples = 4;
-    std::vector<uint8_t> rgba(static_cast<size_t>(size) * size * 4);
-    for (int y = 0; y < size; ++y) {
-        for (int x = 0; x < size; ++x) {
-            int circle_hits = 0;
-            int glyph_hits = 0;
-            for (int sy = 0; sy < samples; ++sy) {
-                for (int sx = 0; sx < samples; ++sx) {
-                    const float px = x + (sx + 0.5f) / samples;
-                    const float py = y + (sy + 0.5f) / samples;
-                    const float dx = (px - center) / scale;
-                    const float dy = (py - center) / scale;
-                    if (dx * dx + dy * dy <= 11.0f * 11.0f) {
-                        ++circle_hits;
-                        bool in_glyph = false;
-                        if (kind == 'D') {
-                            const float ax = std::fabs(dx), ay = std::fabs(dy);
-                            const bool in_cross =
-                                (ax <= 2.5f && ay <= 8.0f) || (ay <= 2.5f && ax <= 8.0f);
-                            const bool in_hole = (dx * dx + dy * dy) <= (1.2f * 1.2f);
-                            in_glyph = in_cross && !in_hole;
-                        } else if (kind == 'A') {
-                            const float d1 = dist_segment(dx, dy, -3.8f, 4.5f, 0.0f, -4.5f);
-                            const float d2 = dist_segment(dx, dy, 0.0f, -4.5f, 3.8f, 4.5f);
-                            const float d3 = dist_segment(dx, dy, -2.3f, 1.1f, 2.3f, 1.1f);
-                            in_glyph = std::min({ d1, d2, d3 }) <= 0.75f;
-                        } else {
-                            const float d1 = dist_segment(dx, dy, -3.2f, -4.5f, -3.2f, 4.5f);
-                            const float d2 = dist_segment(dx, dy, -3.2f, 4.5f, 0.5f, 4.5f);
-                            const float d3 =
-                                dist_cubic(dx, dy, 0.5f, 4.5f, 4.5f, 4.5f, 4.5f, 0.0f, 0.5f, 0.0f);
-                            const float d4 = dist_segment(dx, dy, 0.5f, 0.0f, -3.2f, 0.0f);
-                            const float d5 = dist_segment(dx, dy, -3.2f, -4.5f, 0.5f, -4.5f);
-                            const float d6 = dist_cubic(dx, dy, 0.5f, -4.5f, 4.1f, -4.5f, 4.1f, 0.0f,
-                                                        0.5f, 0.0f);
-                            in_glyph = std::min({ d1, d2, d3, d4, d5, d6 }) <= 0.75f;
-                        }
-                        if (in_glyph)
-                            ++glyph_hits;
-                    }
-                }
-            }
-            const float total = samples * samples;
-            const float circle_cov = circle_hits / total;
-            const float glyph_cov = circle_hits > 0 ? static_cast<float>(glyph_hits) / circle_hits : 0.0f;
-            const float r = 214.0f * (1.0f - glyph_cov) + 18.0f * glyph_cov;
-            const float g = 232.0f * (1.0f - glyph_cov) + 35.0f * glyph_cov;
-            const float b = 237.0f * (1.0f - glyph_cov) + 44.0f * glyph_cov;
-            const int idx = (y * size + x) * 4;
-            rgba[idx + 0] = static_cast<uint8_t>(std::lround(r));
-            rgba[idx + 1] = static_cast<uint8_t>(std::lround(g));
-            rgba[idx + 2] = static_cast<uint8_t>(std::lround(b));
-            rgba[idx + 3] = static_cast<uint8_t>(std::lround(circle_cov * 255.0f));
-        }
-    }
-    init_argb8888_buffer(out, size, size, rgba.data(), false);
+    static constexpr const char *kDpadSvg =
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'>"
+        "<circle cx='11' cy='11' r='11' fill='#d6e8ed'/>"
+        "<path fill='#12232c' fill-rule='evenodd' "
+        "d='M8.5 3h5v5.5H19v5h-5.5V19h-5v-5.5H3v-5h5.5V3z "
+        "M11 9.8a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z'/>"
+        "</svg>";
+    static constexpr const char *kButtonASvg =
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'>"
+        "<circle cx='11' cy='11' r='11' fill='#d6e8ed'/>"
+        "<path fill='none' stroke='#12232c' stroke-width='1.5' stroke-linecap='round' "
+        "stroke-linejoin='round' d='M7.2 15.5L11 6.5L14.8 15.5M8.7 12.1H13.3'/>"
+        "</svg>";
+    static constexpr const char *kButtonBSvg =
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'>"
+        "<circle cx='11' cy='11' r='11' fill='#d6e8ed'/>"
+        "<path fill='none' stroke='#12232c' stroke-width='1.5' stroke-linecap='round' "
+        "stroke-linejoin='round' "
+        "d='M7.8 6.5V15.5H11.5C15.5 15.5 15.5 11 11.5 11H7.8M7.8 6.5H11.5C15.1 6.5 15.1 11 11.5 11'/>"
+        "</svg>";
+    const char *svg = kind == 'D' ? kDpadSvg : (kind == 'A' ? kButtonASvg : kButtonBSvg);
+    load_svg_icon(svg, size, size, out);
 }
 
 void build_brand(BrandWidgets &b, lv_obj_t *parent, float x, float y, float size,

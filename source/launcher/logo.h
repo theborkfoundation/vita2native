@@ -22,4 +22,6 @@ struct ImageBuffer {
 
 // Loads a PNG or SVG logo into an LVGL ARGB8888 image descriptor; returns false on failure.
 bool load_logo(const std::filesystem::path &path, ImageBuffer &out);
+// Rasterizes an in-memory SVG document at width x height into an LVGL ARGB8888 image descriptor.
+bool load_svg_icon(const char *svg_text, int width, int height, ImageBuffer &out);
 } // namespace launcher

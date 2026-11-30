@@ -13,10 +13,14 @@ set(TOMLPLUSPLUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/tomlplusplus")
 set(LUNASVG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/lunasvg")
 set(LVGL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/lvgl")
 set(STB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/Vita3K/external/stb")
+set(CPPHTTPLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/cpp-httplib")
+set(JSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/json")
 if(NOT EXISTS "${TOMLPLUSPLUS_DIR}/include/toml++/toml.hpp" OR
    NOT EXISTS "${LUNASVG_DIR}/CMakeLists.txt" OR
    NOT EXISTS "${LVGL_DIR}/CMakeLists.txt" OR
-   NOT EXISTS "${STB_DIR}/stb_image.h")
+   NOT EXISTS "${STB_DIR}/stb_image.h" OR
+   NOT EXISTS "${CPPHTTPLIB_DIR}/httplib.h" OR
+   NOT EXISTS "${JSON_DIR}/single_include/nlohmann/json.hpp")
     message(FATAL_ERROR "Launcher dependencies missing; run git submodule update --init --recursive")
 endif()
 
@@ -78,7 +82,11 @@ endif()
 set_source_files_properties(stb_impl.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_features(launcher PRIVATE cxx_std_17)
 target_include_directories(launcher PRIVATE ${SDL2_INCLUDE_DIRS} ${CURL_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(launcher SYSTEM PRIVATE "${TOMLPLUSPLUS_DIR}/include" "${STB_DIR}")
+target_include_directories(launcher SYSTEM PRIVATE
+    "${TOMLPLUSPLUS_DIR}/include"
+    "${STB_DIR}"
+    "${CPPHTTPLIB_DIR}"
+    "${JSON_DIR}/single_include")
 target_link_directories(launcher PRIVATE ${SDL2_LIBRARY_DIRS} ${CURL_LIBRARY_DIRS})
 target_link_libraries(launcher PRIVATE ${SDL2_LIBRARIES} ${CURL_LIBRARIES} v2n_extract_core OpenSSL::Crypto Threads::Threads lunasvg::lunasvg lvgl::lvgl)
 target_compile_options(launcher PRIVATE -Wall -Wextra -Wno-unused-function)

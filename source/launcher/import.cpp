@@ -3,6 +3,8 @@
 #include "http_client.h"
 #include "web_server.h"
 
+#include <httplib.h>
+#include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 #include <atomic>
 #include <cerrno>
@@ -42,23 +44,6 @@ bool is_valid_title_id(const std::string &id)
             return false;
     }
     return true;
-}
-
-std::string url_encode_component(const std::string &s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back(static_cast<char>(c));
-        } else {
-            char buf[4];
-            std::snprintf(buf, sizeof(buf), "%%%02X", c);
-            out += buf;
-        }
-    }
-    return out;
 }
 
 std::vector<std::string> split_lines(const std::string &s)
@@ -797,58 +782,57 @@ void State::toggle_web_server()
 std::string State::web_games_json() const
 {
     const auto list = scan_games(config.games_path);
-    std::string out = "[";
-    for (size_t i = 0; i < list.size(); ++i) {
-        if (i > 0)
-            out += ',';
-        const auto &g = list[i];
-        const std::string enc_id = url_encode_component(g.title_id);
-        out += "{\"titleId\":\"" + json_escape(g.title_id) + "\",\"name\":\"" +
-               json_escape(g.name) + "\",\"description\":\"" + json_escape(g.description) +
-               "\",\"category\":\"" + json_escape(g.category) + "\",\"rating\":\"" +
-               json_escape(g.rating) + "\",\"hasArt\":" + (g.art.empty() ? "false" : "true") +
-               ",\"hasIcon\":" + (g.icon.empty() ? "false" : "true") +
-               ",\"artUrl\":" +
-               (g.art.empty() ? "null"
-                              : ("\"/api/games/" + enc_id + "/asset?kind=art\"")) +
-               ",\"iconUrl\":" +
-               (g.icon.empty() ? "null"
-                               : ("\"/api/games/" + enc_id + "/asset?kind=icon\"")) +
-               ",\"screenshots\":[";
-        for (size_t s = 0; s < g.screenshots.size(); ++s) {
-            if (s > 0)
-                out += ',';
-            const std::string fname = g.screenshots[s].filename().string();
-            out += "{\"name\":\"" + json_escape(fname) + "\",\"url\":\"/api/games/" + enc_id +
-                   "/asset?kind=screenshot&name=" + url_encode_component(fname) + "\"}";
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto &g : list) {
+        const std::string enc_id = httplib::encode_uri_component(g.title_id);
+        nlohmann::json shots = nlohmann::json::array();
+        for (const auto &shot : g.screenshots) {
+            const std::string fname = shot.filename().string();
+            shots.push_back({
+                { "name", fname },
+                { "url", "/api/games/" + enc_id + "/asset?kind=screenshot&name=" +
+                             httplib::encode_query_component(fname, false) },
+            });
         }
-        out += "]}";
+        arr.push_back({
+            { "titleId", g.title_id },
+            { "name", g.name },
+            { "description", g.description },
+            { "category", g.category },
+            { "rating", g.rating },
+            { "hasArt", !g.art.empty() },
+            { "hasIcon", !g.icon.empty() },
+            { "artUrl", g.art.empty()
+                            ? nlohmann::json(nullptr)
+                            : nlohmann::json("/api/games/" + enc_id + "/asset?kind=art") },
+            { "iconUrl", g.icon.empty()
+                             ? nlohmann::json(nullptr)
+                             : nlohmann::json("/api/games/" + enc_id + "/asset?kind=icon") },
+            { "screenshots", std::move(shots) },
+        });
     }
-    out += "]";
-    return out;
+    return arr.dump();
 }
 
 std::string State::web_status_json() const
 {
     std::lock_guard<std::mutex> lock(web_mutex);
     const bool busy = active_import_id != 0 || pending_web_import.has_value();
-    std::string out = "{\"busy\":";
-    out += busy ? "true" : "false";
-    out += ",\"history\":[";
-    for (size_t i = 0; i < import_history.size(); ++i) {
-        if (i > 0)
-            out += ',';
-        const auto &e = import_history[i];
+    nlohmann::json history = nlohmann::json::array();
+    for (const auto &e : import_history) {
         const char *channel = e.channel == ImportChannel::Downloader ? "Downloader" : "Web";
         const char *status = e.status == ImportStatus::Running
                                  ? "running"
                                  : (e.status == ImportStatus::Success ? "success" : "failed");
-        out += "{\"id\":" + std::to_string(e.id) + ",\"channel\":\"" + channel +
-               "\",\"title\":\"" + json_escape(e.title) + "\",\"status\":\"" + status +
-               "\",\"statusText\":\"" + json_escape(e.status_text) + "\"}";
+        history.push_back({
+            { "id", e.id },
+            { "channel", channel },
+            { "title", e.title },
+            { "status", status },
+            { "statusText", e.status_text },
+        });
     }
-    out += "]}";
-    return out;
+    return nlohmann::json({ { "busy", busy }, { "history", std::move(history) } }).dump();
 }
 
 void State::begin_import(const fs::path &pkg_path, const fs::path &lic_path, ImportChannel channel,
