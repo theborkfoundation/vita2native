@@ -329,7 +329,23 @@ void State::handle_osk(Action action)
     };
     const int row_len = dl_osk_row == 4 ? 4 : 10;
 
-    if (action == Action::Left) {
+    auto clear_query = [&] {
+        if (!dl_query.empty()) {
+            dl_query.clear();
+            dl_selected = 0;
+            rebuild_catalog_filter();
+        }
+    };
+    auto finish_osk = [&] {
+        dl_osk_open = false;
+        dl_focus = filtered_catalog.empty() ? DownloadFocus::Search : DownloadFocus::List;
+    };
+
+    if (action == Action::PadSelect) {
+        clear_query();
+    } else if (action == Action::Start) {
+        finish_osk();
+    } else if (action == Action::Left) {
         dl_osk_col = (dl_osk_col + row_len - 1) % row_len;
     } else if (action == Action::Right) {
         dl_osk_col = (dl_osk_col + 1) % row_len;
@@ -364,14 +380,9 @@ void State::handle_osk(Action action)
         } else if (dl_osk_col == 1) {
             text_backspace();
         } else if (dl_osk_col == 2) {
-            if (!dl_query.empty()) {
-                dl_query.clear();
-                dl_selected = 0;
-                rebuild_catalog_filter();
-            }
+            clear_query();
         } else {
-            dl_osk_open = false;
-            dl_focus = filtered_catalog.empty() ? DownloadFocus::Search : DownloadFocus::List;
+            finish_osk();
         }
     }
 }

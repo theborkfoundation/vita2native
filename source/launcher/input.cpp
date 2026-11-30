@@ -52,6 +52,10 @@ std::optional<Action> controller_action(Uint8 button)
         return Action::Select;
     case SDL_CONTROLLER_BUTTON_B:
         return Action::Back;
+    case SDL_CONTROLLER_BUTTON_BACK:
+        return Action::PadSelect;
+    case SDL_CONTROLLER_BUTTON_START:
+        return Action::Start;
     default:
         return std::nullopt;
     }
@@ -138,6 +142,10 @@ void Input::handle(const SDL_Event &event, State &state)
             state.action(Action::PageUp);
         else if (joystick_ && event.jbutton.button == 5)
             state.action(Action::PageDown);
+        else if (joystick_ && event.jbutton.button == 6)
+            state.action(Action::PadSelect);
+        else if (joystick_ && event.jbutton.button == 7)
+            state.action(Action::Start);
         break;
     case SDL_JOYHATMOTION:
         if (joystick_) {

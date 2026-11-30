@@ -1284,7 +1284,7 @@ void create_ui_tree()
         auto &osk = ui_objs.dl_osk;
         osk.backdrop = make_box(ui_objs.main_layer, 0, 0, screen_width, screen_height,
                                 rgb(6, 13, 19), 195);
-        osk.card = make_box(osk.backdrop, 40, 96, 560, 276, rgb(20, 35, 45), 252, 8);
+        osk.card = make_box(osk.backdrop, 40, 84, 560, 298, rgb(20, 35, 45), 252, 8);
         lv_obj_set_style_border_color(osk.card, rgb(195, 222, 230), 0);
         lv_obj_set_style_border_opa(osk.card, 110, 0);
         lv_obj_set_style_border_width(osk.card, sc_border(1), 0);
@@ -1319,6 +1319,35 @@ void create_ui_tree()
             kw.box = make_box(osk.card, kActX[c], 220, kActW[c], 36, rgb(34, 54, 67), 255, 5);
             kw.label = make_centered_label(kw.box, kActText[c], fonts.bold_14, rgb(225, 237, 239));
         }
+
+        lv_obj_t *hint_row = lv_obj_create(osk.card);
+        init_clean_obj(hint_row, 22, 266, 516, 20);
+        lv_obj_set_flex_flow(hint_row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(hint_row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
+                              LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(hint_row, sc(18), 0);
+
+        auto add_shortcut_hint = [&](const char *btn, const char *action_text) {
+            lv_obj_t *pair = lv_obj_create(hint_row);
+            lv_obj_remove_style_all(pair);
+            remove_interaction_flags(pair);
+            lv_obj_set_size(pair, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_flex_flow(pair, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(pair, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                                  LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_column(pair, sc(7), 0);
+
+            lv_obj_t *cap = make_box(pair, 0, 0, 0, 20, rgb(32, 54, 68), 255, 4);
+            lv_obj_set_width(cap, LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_hor(cap, sc(8), 0);
+            lv_obj_set_style_border_color(cap, rgb(135, 174, 185), 0);
+            lv_obj_set_style_border_opa(cap, 120, 0);
+            lv_obj_set_style_border_width(cap, sc_border(1), 0);
+            make_centered_label(cap, btn, fonts.bold_14, rgb(213, 232, 235));
+            make_label(pair, 0, 0, action_text, fonts.reg_14, rgb(164, 188, 196));
+        };
+        add_shortcut_hint("SELECT", "Clear");
+        add_shortcut_hint("START", "Done");
         lv_obj_add_flag(osk.backdrop, LV_OBJ_FLAG_HIDDEN);
     }
 

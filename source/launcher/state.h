@@ -87,7 +87,9 @@ enum class Action {
     PageUp,
     PageDown,
     Select,
-    Back
+    Back,
+    PadSelect,
+    Start
 };
 
 inline constexpr const char *kDownloadRegions[] = { "ALL", "US", "EU", "JP", "ASIA", "INT" };
