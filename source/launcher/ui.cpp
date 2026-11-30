@@ -50,6 +50,7 @@ struct Fonts {
     lv_font_t *reg_14 = nullptr;
     lv_font_t *reg_16 = nullptr;
     lv_font_t *reg_18 = nullptr;
+    lv_font_t *bold_12 = nullptr;
     lv_font_t *bold_14 = nullptr;
     lv_font_t *bold_16 = nullptr;
     lv_font_t *bold_18 = nullptr;
@@ -182,6 +183,8 @@ struct DownloadModalWidgets {
 struct OskKeyWidget {
     lv_obj_t *box = nullptr;
     lv_obj_t *label = nullptr;
+    lv_obj_t *hint_box = nullptr;
+    lv_obj_t *hint_label = nullptr;
 };
 
 struct OskModalWidgets {
@@ -1284,7 +1287,7 @@ void create_ui_tree()
         auto &osk = ui_objs.dl_osk;
         osk.backdrop = make_box(ui_objs.main_layer, 0, 0, screen_width, screen_height,
                                 rgb(6, 13, 19), 195);
-        osk.card = make_box(osk.backdrop, 40, 84, 560, 298, rgb(20, 35, 45), 252, 8);
+        osk.card = make_box(osk.backdrop, 40, 96, 560, 276, rgb(20, 35, 45), 252, 8);
         lv_obj_set_style_border_color(osk.card, rgb(195, 222, 230), 0);
         lv_obj_set_style_border_opa(osk.card, 110, 0);
         lv_obj_set_style_border_width(osk.card, sc_border(1), 0);
@@ -1311,43 +1314,34 @@ void create_ui_tree()
                                                rgb(225, 237, 239));
             }
         }
-        static constexpr float kActX[4] = { 22.0f, 224.0f, 330.0f, 436.0f };
-        static constexpr float kActW[4] = { 196.0f, 100.0f, 100.0f, 102.0f };
+        static constexpr float kActX[4] = { 22.0f, 204.0f, 306.0f, 424.0f };
+        static constexpr float kActW[4] = { 176.0f, 96.0f, 112.0f, 114.0f };
         static constexpr const char *kActText[4] = { "SPACE", "DEL", "CLEAR", "DONE" };
+        static constexpr const char *kActHint[4] = { nullptr, nullptr, "SEL", "START" };
         for (int c = 0; c < 4; ++c) {
             auto &kw = osk.action_keys[c];
             kw.box = make_box(osk.card, kActX[c], 220, kActW[c], 36, rgb(34, 54, 67), 255, 5);
-            kw.label = make_centered_label(kw.box, kActText[c], fonts.bold_14, rgb(225, 237, 239));
+            if (!kActHint[c]) {
+                kw.label =
+                    make_centered_label(kw.box, kActText[c], fonts.bold_14, rgb(225, 237, 239));
+            } else {
+                lv_obj_set_flex_flow(kw.box, LV_FLEX_FLOW_ROW);
+                lv_obj_set_flex_align(kw.box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                                      LV_FLEX_ALIGN_CENTER);
+                lv_obj_set_style_pad_column(kw.box, sc(6), 0);
+
+                kw.hint_box = make_box(kw.box, 0, 0, 0, 18, rgb(20, 35, 45), 255, 4);
+                lv_obj_set_width(kw.hint_box, LV_SIZE_CONTENT);
+                lv_obj_set_style_pad_hor(kw.hint_box, sc(5), 0);
+                lv_obj_set_style_border_color(kw.hint_box, rgb(135, 174, 185), 0);
+                lv_obj_set_style_border_opa(kw.hint_box, 120, 0);
+                lv_obj_set_style_border_width(kw.hint_box, sc_border(1), 0);
+                kw.hint_label =
+                    make_centered_label(kw.hint_box, kActHint[c], fonts.bold_12, rgb(174, 198, 208));
+
+                kw.label = make_label(kw.box, 0, 0, kActText[c], fonts.bold_14, rgb(225, 237, 239));
+            }
         }
-
-        lv_obj_t *hint_row = lv_obj_create(osk.card);
-        init_clean_obj(hint_row, 22, 266, 516, 20);
-        lv_obj_set_flex_flow(hint_row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(hint_row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
-                              LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(hint_row, sc(18), 0);
-
-        auto add_shortcut_hint = [&](const char *btn, const char *action_text) {
-            lv_obj_t *pair = lv_obj_create(hint_row);
-            lv_obj_remove_style_all(pair);
-            remove_interaction_flags(pair);
-            lv_obj_set_size(pair, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-            lv_obj_set_flex_flow(pair, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(pair, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                                  LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_style_pad_column(pair, sc(7), 0);
-
-            lv_obj_t *cap = make_box(pair, 0, 0, 0, 20, rgb(32, 54, 68), 255, 4);
-            lv_obj_set_width(cap, LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_hor(cap, sc(8), 0);
-            lv_obj_set_style_border_color(cap, rgb(135, 174, 185), 0);
-            lv_obj_set_style_border_opa(cap, 120, 0);
-            lv_obj_set_style_border_width(cap, sc_border(1), 0);
-            make_centered_label(cap, btn, fonts.bold_14, rgb(213, 232, 235));
-            make_label(pair, 0, 0, action_text, fonts.reg_14, rgb(164, 188, 196));
-        };
-        add_shortcut_hint("SELECT", "Clear");
-        add_shortcut_hint("START", "Done");
         lv_obj_add_flag(osk.backdrop, LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -1798,6 +1792,15 @@ void sync_downloader(const State &a, Uint32 now)
                     kw.box, active ? rgb(225, 237, 239) : rgb(34, 54, 67), 0);
                 lv_obj_set_style_text_color(
                     kw.label, active ? rgb(14, 28, 35) : rgb(225, 237, 239), 0);
+                if (kw.hint_box) {
+                    lv_obj_set_style_bg_color(
+                        kw.hint_box, active ? rgb(198, 215, 220) : rgb(20, 35, 45), 0);
+                    lv_obj_set_style_border_color(
+                        kw.hint_box, active ? rgb(14, 28, 35) : rgb(135, 174, 185), 0);
+                    lv_obj_set_style_border_opa(kw.hint_box, active ? 90 : 120, 0);
+                    lv_obj_set_style_text_color(
+                        kw.hint_label, active ? rgb(14, 28, 35) : rgb(174, 198, 208), 0);
+                }
             };
             for (int r = 0; r < 4; ++r) {
                 for (int c = 0; c < 10; ++c)
@@ -2112,6 +2115,7 @@ void destroy_fonts()
     drop(fonts.reg_14);
     drop(fonts.reg_16);
     drop(fonts.reg_18);
+    drop(fonts.bold_12);
     drop(fonts.bold_14);
     drop(fonts.bold_16);
     drop(fonts.bold_18);
@@ -2132,6 +2136,7 @@ bool init_fonts()
     fonts.reg_14 = mk(inter_font, sizeof(inter_font), 14);
     fonts.reg_16 = mk(inter_font, sizeof(inter_font), 16);
     fonts.reg_18 = mk(inter_font, sizeof(inter_font), 18);
+    fonts.bold_12 = mk(inter_bold, sizeof(inter_bold), 12);
     fonts.bold_14 = mk(inter_bold, sizeof(inter_bold), 14);
     fonts.bold_16 = mk(inter_bold, sizeof(inter_bold), 16);
     fonts.bold_18 = mk(inter_bold, sizeof(inter_bold), 18);
@@ -2142,9 +2147,9 @@ bool init_fonts()
     fonts.bold_28 = mk(inter_bold, sizeof(inter_bold), 28);
     fonts.icon_14 = mk(lucide_font, sizeof(lucide_font), 14);
     fonts.icon_18 = mk(lucide_font, sizeof(lucide_font), 18);
-    return fonts.reg_14 && fonts.reg_16 && fonts.reg_18 && fonts.bold_14 && fonts.bold_16 &&
-           fonts.bold_18 && fonts.bold_20 && fonts.bold_22 && fonts.bold_24 && fonts.bold_26 &&
-           fonts.bold_28 && fonts.icon_14 && fonts.icon_18;
+    return fonts.reg_14 && fonts.reg_16 && fonts.reg_18 && fonts.bold_12 && fonts.bold_14 &&
+           fonts.bold_16 && fonts.bold_18 && fonts.bold_20 && fonts.bold_22 && fonts.bold_24 &&
+           fonts.bold_26 && fonts.bold_28 && fonts.icon_14 && fonts.icon_18;
 }
 } // namespace
 
