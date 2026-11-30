@@ -53,6 +53,11 @@ DEFAULT_PACKAGES = [
     "libwayland-dev",
 ]
 
+# The ARM64 launcher dynamically links the target OS's libcurl for HTTPS downloads.
+ARCH_EXTRA_PACKAGES = {
+    "arm64": ["libcurl4-openssl-dev"],
+}
+
 # Not build inputs; their payloads only bloat the sysroot.
 PRUNE_PATHS = ["usr/share/doc", "usr/share/man", "usr/share/locale", "usr/share/lintian"]
 PRUNE_KEEP_PATHS = ["usr/share/doc/pkg-config", "usr/share/doc/libc6-dev"]
@@ -376,7 +381,7 @@ def main():
     )
     parser.add_argument(
         "--packages",
-        default=",".join(DEFAULT_PACKAGES),
+        default=None,
         help="comma-separated seed packages (default: %s)" % ",".join(DEFAULT_PACKAGES),
     )
     parser.add_argument("--keep-doc", action="store_true", help="keep man pages and locale data")
@@ -397,6 +402,8 @@ def main():
     args = parser.parse_args()
     if args.suite is None:
         args.suite = "bookworm" if args.arch == "arm64" else "trixie"
+    if args.packages is None:
+        args.packages = ",".join(DEFAULT_PACKAGES + ARCH_EXTRA_PACKAGES.get(args.arch, []))
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     arch = args.arch

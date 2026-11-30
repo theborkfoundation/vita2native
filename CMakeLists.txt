@@ -60,8 +60,14 @@ include(cmake/sources.cmake)
 # Smoke tests (skipped when BUILD_TESTING is off).
 include(cmake/tests.cmake)
 
-# Handheld library and package importer.
-add_subdirectory(source/launcher)
+# Handheld library and package importer (optional on armhf when libcurl is not in sysroot).
+find_package(PkgConfig QUIET)
+if(PKG_CONFIG_FOUND)
+    pkg_check_modules(V2N_LAUNCHER_CURL QUIET libcurl)
+endif()
+if(V2N_LAUNCHER_CURL_FOUND)
+    add_subdirectory(source/launcher)
+endif()
 
 # Bundle armhf runtime + arm64 launcher into vita2native.zip.
 include(cmake/package.cmake)

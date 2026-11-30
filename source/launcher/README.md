@@ -9,7 +9,7 @@ Initialize the submodules with `git submodule update --init --recursive`.
 The launcher renders with LVGL's software renderer and presents through an SDL2 renderer.
 
 The primary target is 64-bit ARM Linux (aarch64). On the target, install SDL2,
-OpenSSL 3 and zlib development files (including the static
+libcurl, OpenSSL 3 and zlib development files (including the static
 libcrypto archive), pkg-config, CMake 3.18+, a C/C++ compiler and Python 3:
 
 ```sh
@@ -126,7 +126,8 @@ also writes diagnostics to the application console.
 
 - D-pad or arrow keys: navigate. Analog sticks are also supported.
 - A / Enter / Space: select. B / Escape / Backspace: back; on Games, exit.
-- On the home screen, left/right cycle through recent games (up to 8 titles). Down moves to the two action cards; left/right select a card and up returns to recent games. Selecting a game opens Game Info.
+- On the home screen, left/right cycle through recent games (up to 8 titles). Down moves to the action cards (`All games`, `Downloader`, `Web UI`); left/right select a card and up returns to recent games. Selecting a game opens Game Info.
+- In Downloader, browse PSV games from `PSV_GAMES.tsv`, use `Search` (on-screen keyboard or physical keyboard) and `Region` (`ALL`, `US`, `EU`, `JP`, `ASIA`, `INT`) to filter, `L1`/`R1` (`PageUp`/`PageDown`) or Left/Right on the list to page, `A` to download and install directly into `games/<TITLE_ID>`, and `Sync` to refresh the cached catalog.
 - In All Games, navigate the 2-column scrollable grid with the D-pad or arrows; A opens Game Info and B or Escape returns to the home screen.
 - In Game Info, Left/Right move between `PLAY` and `GAME SETTINGS`, Down moves to the `Screenshots` strip (where Left/Right cycle screenshots), A triggers the selected action, and B or Escape returns to the previous screen.
 - In Game Settings, Up/Down select a setting row, A (or Left/Right) toggles the switch and saves `v2n.toml`, and B or Escape returns to Game Info.

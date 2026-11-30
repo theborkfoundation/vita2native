@@ -11,6 +11,12 @@ int State::recent_count() const
     return std::min<int>(static_cast<int>(games.size()), recent_game_limit);
 }
 
+bool State::is_game_installed(const std::string &title_id) const
+{
+    return std::any_of(games.begin(), games.end(),
+                       [&](const GameEntry &g) { return g.title_id == title_id; });
+}
+
 void State::refresh_games()
 {
     games = scan_games(config.games_path);
@@ -67,6 +73,62 @@ void State::open_game_settings()
         return;
     game_settings_focus = 0;
     change_screen(Screen::GameSettings);
+}
+
+void State::open_downloader()
+{
+    dl_osk_open = false;
+    dl_modal = DownloadModal::None;
+    dl_focus = filtered_catalog.empty() ? DownloadFocus::Search : DownloadFocus::List;
+    change_screen(Screen::Downloader);
+    if (!catalog_loaded && !catalog_loading)
+        start_catalog_load(false);
+}
+
+void State::rebuild_catalog_filter()
+{
+    const std::string region =
+        (dl_region_index >= 0 && dl_region_index < kDownloadRegionCount)
+            ? kDownloadRegions[dl_region_index]
+            : "ALL";
+    filtered_catalog = filter_nps_entries(catalog, region, dl_query);
+    if (filtered_catalog.empty()) {
+        dl_selected = 0;
+    } else {
+        dl_selected = std::clamp(dl_selected, 0, static_cast<int>(filtered_catalog.size()) - 1);
+    }
+    ++catalog_filter_revision;
+}
+
+void State::text_input(const char *utf8)
+{
+    if (!utf8 || !utf8[0] || !text_input_active())
+        return;
+    bool changed = false;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(utf8); *p != '\0'; ++p) {
+        if (*p < 0x20 || *p == 0x7f)
+            continue;
+        if (dl_query.size() >= 64)
+            break;
+        dl_query.push_back(static_cast<char>(*p));
+        changed = true;
+    }
+    if (changed) {
+        dl_selected = 0;
+        rebuild_catalog_filter();
+    }
+}
+
+void State::text_backspace()
+{
+    if (!text_input_active() || dl_query.empty())
+        return;
+    while (!dl_query.empty() && (static_cast<unsigned char>(dl_query.back()) & 0xC0) == 0x80)
+        dl_query.pop_back();
+    if (!dl_query.empty())
+        dl_query.pop_back();
+    dl_selected = 0;
+    rebuild_catalog_filter();
 }
 
 void State::set_game_setting(int index, std::optional<bool> value)
@@ -190,23 +252,33 @@ bool State::animating() const
 void State::handle_home(Action action)
 {
     const int rc = recent_count();
-    if (action == Action::Up && home_focus != HomeFocus::RecentGames && rc > 0)
+    if (action == Action::Up && home_focus != HomeFocus::RecentGames && rc > 0) {
         set_home_focus(HomeFocus::RecentGames);
-    else if (action == Action::Down && home_focus == HomeFocus::RecentGames)
+    } else if (action == Action::Down && home_focus == HomeFocus::RecentGames) {
         set_home_focus(HomeFocus::AllGames);
-    else if (home_focus == HomeFocus::RecentGames &&
-             (action == Action::Left || action == Action::Right))
+    } else if (home_focus == HomeFocus::RecentGames &&
+               (action == Action::Left || action == Action::Right)) {
         move_game(action == Action::Left ? -1 : 1);
-    else if (home_focus != HomeFocus::RecentGames && action == Action::Left)
-        set_home_focus(HomeFocus::AllGames);
-    else if (home_focus != HomeFocus::RecentGames && action == Action::Right)
-        set_home_focus(HomeFocus::WebUI);
-    else if (action == Action::Select) {
+    } else if (home_focus != HomeFocus::RecentGames && action == Action::Left) {
+        if (home_focus == HomeFocus::WebUI)
+            set_home_focus(HomeFocus::Downloader);
+        else if (home_focus == HomeFocus::Downloader)
+            set_home_focus(HomeFocus::AllGames);
+    } else if (home_focus != HomeFocus::RecentGames && action == Action::Right) {
+        if (home_focus == HomeFocus::AllGames)
+            set_home_focus(HomeFocus::Downloader);
+        else if (home_focus == HomeFocus::Downloader)
+            set_home_focus(HomeFocus::WebUI);
+    } else if (action == Action::Select) {
         if (home_focus == HomeFocus::AllGames) {
             moving = false;
             motion_from = 0.0f;
             all_focus = games.empty() ? 0 : std::clamp(selected, 0, static_cast<int>(games.size()) - 1);
             change_screen(Screen::AllGames);
+        } else if (home_focus == HomeFocus::Downloader) {
+            moving = false;
+            motion_from = 0.0f;
+            open_downloader();
         } else if (home_focus == HomeFocus::WebUI) {
             moving = false;
             motion_from = 0.0f;
@@ -245,6 +317,138 @@ void State::handle_web_ui(Action action)
 {
     if (action == Action::Select)
         toggle_web_server();
+}
+
+void State::handle_osk(Action action)
+{
+    static constexpr const char *kRowKeys[4] = {
+        "1234567890",
+        "qwertyuiop",
+        "asdfghjkl-",
+        "zxcvbnm.:_",
+    };
+    const int row_len = dl_osk_row == 4 ? 4 : 10;
+
+    if (action == Action::Left) {
+        dl_osk_col = (dl_osk_col + row_len - 1) % row_len;
+    } else if (action == Action::Right) {
+        dl_osk_col = (dl_osk_col + 1) % row_len;
+    } else if (action == Action::Up) {
+        if (dl_osk_row == 4) {
+            static constexpr int kMapUp[4] = { 1, 4, 7, 9 };
+            dl_osk_col = kMapUp[std::clamp(dl_osk_col, 0, 3)];
+            dl_osk_row = 3;
+        } else if (dl_osk_row > 0) {
+            --dl_osk_row;
+        }
+    } else if (action == Action::Down) {
+        if (dl_osk_row < 3) {
+            ++dl_osk_row;
+        } else if (dl_osk_row == 3) {
+            if (dl_osk_col <= 3)
+                dl_osk_col = 0;
+            else if (dl_osk_col <= 5)
+                dl_osk_col = 1;
+            else if (dl_osk_col <= 7)
+                dl_osk_col = 2;
+            else
+                dl_osk_col = 3;
+            dl_osk_row = 4;
+        }
+    } else if (action == Action::Select) {
+        if (dl_osk_row < 4) {
+            char buf[2] = { kRowKeys[dl_osk_row][std::clamp(dl_osk_col, 0, 9)], '\0' };
+            text_input(buf);
+        } else if (dl_osk_col == 0) {
+            text_input(" ");
+        } else if (dl_osk_col == 1) {
+            text_backspace();
+        } else if (dl_osk_col == 2) {
+            if (!dl_query.empty()) {
+                dl_query.clear();
+                dl_selected = 0;
+                rebuild_catalog_filter();
+            }
+        } else {
+            dl_osk_open = false;
+            dl_focus = filtered_catalog.empty() ? DownloadFocus::Search : DownloadFocus::List;
+        }
+    }
+}
+
+void State::handle_downloader(Action action)
+{
+    if (dl_modal == DownloadModal::Progress)
+        return;
+
+    if (dl_modal == DownloadModal::Confirm) {
+        if (action == Action::Select && dl_target.has_value())
+            start_download_install(*dl_target);
+        return;
+    }
+
+    if (dl_osk_open) {
+        handle_osk(action);
+        return;
+    }
+
+    const int count = static_cast<int>(filtered_catalog.size());
+    if (dl_focus != DownloadFocus::List) {
+        if (action == Action::Left) {
+            if (dl_focus == DownloadFocus::Refresh)
+                dl_focus = DownloadFocus::Region;
+            else if (dl_focus == DownloadFocus::Region)
+                dl_focus = DownloadFocus::Search;
+        } else if (action == Action::Right) {
+            if (dl_focus == DownloadFocus::Search)
+                dl_focus = DownloadFocus::Region;
+            else if (dl_focus == DownloadFocus::Region)
+                dl_focus = DownloadFocus::Refresh;
+        } else if (action == Action::Down && count > 0) {
+            dl_focus = DownloadFocus::List;
+        } else if (action == Action::Select) {
+            if (dl_focus == DownloadFocus::Search) {
+                dl_osk_open = true;
+                dl_osk_row = 1;
+                dl_osk_col = 0;
+            } else if (dl_focus == DownloadFocus::Region) {
+                dl_region_index = (dl_region_index + 1) % kDownloadRegionCount;
+                dl_selected = 0;
+                rebuild_catalog_filter();
+            } else if (dl_focus == DownloadFocus::Refresh) {
+                start_catalog_load(true);
+            }
+        }
+        return;
+    }
+
+    if (action == Action::Up) {
+        if (dl_selected > 0)
+            --dl_selected;
+        else
+            dl_focus = DownloadFocus::Search;
+    } else if (action == Action::Down) {
+        if (dl_selected + 1 < count)
+            ++dl_selected;
+    } else if ((action == Action::Left || action == Action::PageUp) && count > 0) {
+        const int step = action == Action::PageUp ? 10 : 5;
+        dl_selected = std::max(0, dl_selected - step);
+    } else if ((action == Action::Right || action == Action::PageDown) && count > 0) {
+        const int step = action == Action::PageDown ? 10 : 5;
+        dl_selected = std::min(count - 1, dl_selected + step);
+    } else if (action == Action::Select && dl_selected >= 0 && dl_selected < count) {
+        const auto &entry = catalog[filtered_catalog[dl_selected]];
+        if (is_game_installed(entry.title_id)) {
+            show_toast(entry.title_id + " is already installed.", ToastKind::Info);
+            return;
+        }
+        if (import_running()) {
+            show_toast("Another import is running; please wait.", ToastKind::Warning);
+            return;
+        }
+        dl_target = entry;
+        dl_modal = DownloadModal::Confirm;
+    }
 }
 
 void State::handle_game_info(Action action)
@@ -313,6 +517,11 @@ void State::action(Action action)
             running = false;
         return;
     }
+    if (dl_worker) {
+        if (action == Action::Back)
+            request_download_cancel();
+        return;
+    }
     if (import_running()) {
         if (action == Action::Back)
             show_toast("Import is running; please wait.", ToastKind::Warning);
@@ -331,6 +540,18 @@ void State::action(Action action)
     if (action == Action::Back) {
         if (screen == Screen::Home) {
             set_confirm(ConfirmKind::Quit);
+        } else if (screen == Screen::Downloader) {
+            if (dl_modal == DownloadModal::Confirm) {
+                dl_modal = DownloadModal::None;
+                dl_target.reset();
+            } else if (dl_osk_open) {
+                dl_osk_open = false;
+            } else {
+                change_screen(Screen::Home);
+                home_focus = HomeFocus::Downloader;
+                previous_home_focus = HomeFocus::Downloader;
+                focus_start = 0;
+            }
         } else if (screen == Screen::GameSettings) {
             info_focus = GameInfoFocus::Settings;
             change_screen(Screen::GameInfo);
@@ -359,6 +580,9 @@ void State::action(Action action)
         break;
     case Screen::WebUI:
         handle_web_ui(action);
+        break;
+    case Screen::Downloader:
+        handle_downloader(action);
         break;
     case Screen::GameInfo:
         handle_game_info(action);

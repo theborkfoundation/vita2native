@@ -58,6 +58,7 @@ struct Fonts {
     lv_font_t *bold_24 = nullptr;
     lv_font_t *bold_26 = nullptr;
     lv_font_t *bold_28 = nullptr;
+    lv_font_t *icon_14 = nullptr;
     lv_font_t *icon_18 = nullptr;
 };
 Fonts fonts;
@@ -148,6 +149,50 @@ struct GameSettingRow {
     lv_obj_t *border = nullptr;
 };
 
+struct MetaPairsWidgets {
+    lv_obj_t *row = nullptr;
+    lv_obj_t *id_label = nullptr;
+    lv_obj_t *region_label = nullptr;
+    lv_obj_t *size_label = nullptr;
+};
+
+struct DownloadRow {
+    lv_obj_t *root = nullptr;
+    lv_obj_t *title = nullptr;
+    MetaPairsWidgets meta;
+    lv_obj_t *badge = nullptr;
+    lv_obj_t *badge_label = nullptr;
+    lv_obj_t *border = nullptr;
+};
+
+struct DownloadModalWidgets {
+    lv_obj_t *backdrop = nullptr;
+    lv_obj_t *card = nullptr;
+    lv_obj_t *title = nullptr;
+    MetaPairsWidgets meta;
+    lv_obj_t *body = nullptr;
+    lv_obj_t *bar_track = nullptr;
+    lv_obj_t *bar_fill = nullptr;
+    lv_obj_t *confirm_icon = nullptr;
+    lv_obj_t *confirm_label = nullptr;
+    lv_obj_t *cancel_icon = nullptr;
+    lv_obj_t *cancel_label = nullptr;
+};
+
+struct OskKeyWidget {
+    lv_obj_t *box = nullptr;
+    lv_obj_t *label = nullptr;
+};
+
+struct OskModalWidgets {
+    lv_obj_t *backdrop = nullptr;
+    lv_obj_t *card = nullptr;
+    lv_obj_t *input_box = nullptr;
+    lv_obj_t *input_label = nullptr;
+    std::array<std::array<OskKeyWidget, 10>, 4> char_keys;
+    std::array<OskKeyWidget, 4> action_keys;
+};
+
 struct ConfirmModal {
     lv_obj_t *backdrop = nullptr;
     lv_obj_t *card = nullptr;
@@ -190,7 +235,7 @@ struct Widgets {
     lv_obj_t *home_carousel = nullptr;
     lv_obj_t *home_empty = nullptr;
     std::vector<GameCardWidgets> recent_cards;
-    std::array<ActionCard, 2> action_cards;
+    std::array<ActionCard, 3> action_cards;
 
     lv_obj_t *all_layer = nullptr;
     lv_obj_t *all_heading = nullptr;
@@ -204,6 +249,26 @@ struct Widgets {
     lv_obj_t *web_layer = nullptr;
     lv_obj_t *web_subtitle = nullptr;
     WebUICard web_card;
+
+    lv_obj_t *dl_layer = nullptr;
+    lv_obj_t *dl_search_box = nullptr;
+    lv_obj_t *dl_search_label = nullptr;
+    lv_obj_t *dl_search_count = nullptr;
+    lv_obj_t *dl_search_border = nullptr;
+    lv_obj_t *dl_region_btn = nullptr;
+    lv_obj_t *dl_region_label = nullptr;
+    lv_obj_t *dl_region_border = nullptr;
+    lv_obj_t *dl_refresh_btn = nullptr;
+    lv_obj_t *dl_refresh_label = nullptr;
+    lv_obj_t *dl_refresh_border = nullptr;
+    lv_obj_t *dl_empty_box = nullptr;
+    lv_obj_t *dl_empty_title = nullptr;
+    lv_obj_t *dl_empty_sub = nullptr;
+    lv_obj_t *dl_scrollbar_track = nullptr;
+    lv_obj_t *dl_scrollbar_thumb = nullptr;
+    std::array<DownloadRow, 5> dl_rows;
+    OskModalWidgets dl_osk;
+    DownloadModalWidgets dl_modal;
 
     lv_obj_t *info_layer = nullptr;
     lv_obj_t *info_icon_card = nullptr;
@@ -249,7 +314,7 @@ struct Widgets {
 };
 Widgets ui_objs;
 
-enum class ViewMode { None, Error, Splash, Home, AllGames, WebUI, GameInfo, GameSettings };
+enum class ViewMode { None, Error, Splash, Home, AllGames, Downloader, WebUI, GameInfo, GameSettings };
 ViewMode last_mode = ViewMode::None;
 ConfirmKind last_confirm = ConfirmKind::None;
 int last_games_revision = -1;
@@ -259,6 +324,22 @@ int last_all_focus = -1;
 int all_scroll_row = 0;
 bool last_web_running = false;
 std::string last_web_url;
+int last_dl_revision = -1;
+int last_dl_filter_rev = -1;
+int last_dl_games_rev = -1;
+int last_dl_selected = -1;
+DownloadFocus last_dl_focus = DownloadFocus::List;
+int last_dl_region = -1;
+bool last_dl_loading = false;
+std::string last_dl_error;
+std::string last_dl_query;
+int dl_scroll_row = 0;
+bool last_osk_open = false;
+int last_osk_row = -1;
+int last_osk_col = -1;
+DownloadModal last_dl_modal = DownloadModal::None;
+int last_dl_prog_rev = -1;
+bool last_dl_cancelling = false;
 int last_info_game = -1;
 int last_info_revision = -1;
 GameInfoFocus last_info_focus = GameInfoFocus::Play;
@@ -735,6 +816,43 @@ void set_confirm_modal(ConfirmModal &m, bool visible, const char *title, const c
     lv_obj_clear_flag(m.backdrop, LV_OBJ_FLAG_HIDDEN);
 }
 
+MetaPairsWidgets make_meta_pairs(lv_obj_t *parent, float x, float y, float w, const lv_font_t *text_font,
+                                 lv_color_t icon_color, lv_color_t text_color)
+{
+    MetaPairsWidgets m;
+    m.row = lv_obj_create(parent);
+    init_clean_obj(m.row, x, y, w, 20);
+    lv_obj_set_flex_flow(m.row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(m.row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(m.row, sc(14), 0);
+
+    auto add_pair = [&](const char *glyph, lv_obj_t *&val_out) {
+        lv_obj_t *pair = lv_obj_create(m.row);
+        lv_obj_remove_style_all(pair);
+        remove_interaction_flags(pair);
+        lv_obj_set_size(pair, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(pair, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(pair, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                              LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(pair, sc(5), 0);
+        make_label(pair, 0, 0, glyph, fonts.icon_14, icon_color);
+        val_out = make_label(pair, 0, 0, "", text_font, text_color);
+    };
+
+    add_pair(icons::tag, m.id_label);
+    add_pair(icons::globe, m.region_label);
+    add_pair(icons::hard_drive, m.size_label);
+    return m;
+}
+
+void update_meta_pairs(MetaPairsWidgets &m, const NpsEntry &entry)
+{
+    lv_label_set_text(m.id_label, entry.title_id.c_str());
+    lv_label_set_text(m.region_label, entry.region.c_str());
+    const std::string size_text = format_byte_size(entry.file_size);
+    lv_label_set_text(m.size_label, size_text.c_str());
+}
+
 struct ToastAppearance {
     const char *glyph;
     lv_color_t accent;
@@ -841,20 +959,32 @@ void create_ui_tree()
     lv_label_set_long_mode(home_empty_sub, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_add_flag(ui_objs.home_empty, LV_OBJ_FLAG_HIDDEN);
 
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
+        static constexpr const char *kIcons[3] = {
+            icons::layout_grid,
+            icons::download,
+            icons::globe,
+        };
+        static constexpr const char *kTitles[3] = {
+            "All games",
+            "Downloader",
+            "Web UI",
+        };
+        static constexpr const char *kSubs[3] = {
+            "Browse your library",
+            "Get & install titles",
+            "Manage & import",
+        };
         auto &card = ui_objs.action_cards[i];
-        const float x = 25 + i * 301;
-        card.root = make_box(ui_objs.home_layer, x, 315, 289, 98, rgb(32, 52, 64), 225, 7);
-        card.icon_box = make_box(card.root, 15, 29, 40, 40, rgb(204, 230, 234), 24, 7);
-        make_centered_label(card.icon_box, i == 0 ? icons::layout_grid : icons::globe,
-                            fonts.icon_18, rgb(213, 232, 235));
-        card.title = make_label(card.root, 68, 21, i == 0 ? "View all games" : "Web UI",
-                                fonts.bold_20, rgb(245, 250, 251), 184);
-        card.subtitle = make_label(card.root, 68, 52,
-                                   i == 0 ? "Browse your library" : "Manage & import games",
-                                   fonts.reg_14, rgb(164, 188, 196), 205);
-        card.arrow = make_label(card.root, 258, 24, "→", fonts.bold_20, rgb(195, 218, 223), 24);
-        card.border = make_box(card.root, 0, 0, 289, 98, rgb(0, 0, 0), LV_OPA_TRANSP, 7);
+        const float x = 25 + i * 201;
+        card.root = make_box(ui_objs.home_layer, x, 315, 188, 98, rgb(32, 52, 64), 225, 7);
+        card.icon_box = make_box(card.root, 14, 15, 34, 34, rgb(204, 230, 234), 24, 6);
+        make_centered_label(card.icon_box, kIcons[i], fonts.icon_18, rgb(213, 232, 235));
+        card.title = make_label(card.root, 56, 21, kTitles[i], fonts.bold_18, rgb(245, 250, 251), 118);
+        card.subtitle =
+            make_label(card.root, 14, 60, kSubs[i], fonts.reg_14, rgb(164, 188, 196), 160);
+        card.arrow = make_label(card.root, 160, 58, "→", fonts.bold_16, rgb(195, 218, 223), 20);
+        card.border = make_box(card.root, 0, 0, 188, 98, rgb(0, 0, 0), LV_OPA_TRANSP, 7);
         lv_obj_set_style_border_width(card.border, sc_border(1), 0);
     }
     lv_obj_add_flag(ui_objs.home_layer, LV_OBJ_FLAG_HIDDEN);
@@ -924,6 +1054,79 @@ void create_ui_tree()
         lv_obj_set_style_border_color(card.border, rgb(241, 248, 250), 0);
     }
     lv_obj_add_flag(ui_objs.web_layer, LV_OBJ_FLAG_HIDDEN);
+
+    // Downloader screen
+    ui_objs.dl_layer = lv_obj_create(ui_objs.main_layer);
+    init_clean_obj(ui_objs.dl_layer, 0, 0, 640, 438);
+
+    ui_objs.dl_search_box = make_box(ui_objs.dl_layer, 25, 66, 346, 36, rgb(18, 32, 42), 235, 6);
+    make_label(ui_objs.dl_search_box, 12, 9, icons::search, fonts.icon_18, rgb(164, 188, 196));
+    ui_objs.dl_search_label = make_label(ui_objs.dl_search_box, 36, 9, "Search titles...",
+                                         fonts.reg_16, rgb(150, 174, 184), 246);
+    lv_obj_set_height(ui_objs.dl_search_label, lv_font_get_line_height(fonts.reg_16));
+    lv_label_set_long_mode(ui_objs.dl_search_label, LV_LABEL_LONG_MODE_DOTS);
+    ui_objs.dl_search_count =
+        make_label(ui_objs.dl_search_box, 0, 10, "", fonts.bold_14, rgb(154, 179, 189));
+    lv_obj_align(ui_objs.dl_search_count, LV_ALIGN_RIGHT_MID, -sc(10), 0);
+    ui_objs.dl_search_border =
+        make_box(ui_objs.dl_search_box, 0, 0, 346, 36, rgb(0, 0, 0), LV_OPA_TRANSP, 6);
+    lv_obj_set_style_border_width(ui_objs.dl_search_border, sc_border(1), 0);
+
+    ui_objs.dl_region_btn = make_box(ui_objs.dl_layer, 381, 66, 116, 36, rgb(24, 40, 51), 235, 6);
+    ui_objs.dl_region_label =
+        make_centered_label(ui_objs.dl_region_btn, "Region: ALL", fonts.bold_14,
+                            rgb(225, 237, 239));
+    ui_objs.dl_region_border =
+        make_box(ui_objs.dl_region_btn, 0, 0, 116, 36, rgb(0, 0, 0), LV_OPA_TRANSP, 6);
+    lv_obj_set_style_border_width(ui_objs.dl_region_border, sc_border(1), 0);
+
+    ui_objs.dl_refresh_btn = make_box(ui_objs.dl_layer, 507, 66, 108, 36, rgb(24, 40, 51), 235, 6);
+    make_label(ui_objs.dl_refresh_btn, 22, 9, icons::refresh_cw, fonts.icon_18,
+               rgb(213, 232, 235));
+    ui_objs.dl_refresh_label =
+        make_label(ui_objs.dl_refresh_btn, 48, 10, "Sync", fonts.bold_14, rgb(225, 237, 239));
+    ui_objs.dl_refresh_border =
+        make_box(ui_objs.dl_refresh_btn, 0, 0, 108, 36, rgb(0, 0, 0), LV_OPA_TRANSP, 6);
+    lv_obj_set_style_border_width(ui_objs.dl_refresh_border, sc_border(1), 0);
+
+    for (int i = 0; i < 5; ++i) {
+        auto &row = ui_objs.dl_rows[i];
+        row.root = make_box(ui_objs.dl_layer, 25, 112.0f + i * 62.0f, 590, 56, rgb(24, 40, 51),
+                            225, 6);
+        row.title = make_label(row.root, 14, 7, "", fonts.bold_16, rgb(245, 250, 251), 446);
+        lv_obj_set_height(row.title, lv_font_get_line_height(fonts.bold_16));
+        lv_label_set_long_mode(row.title, LV_LABEL_LONG_MODE_DOTS);
+        row.meta = make_meta_pairs(row.root, 14, 30, 446, fonts.reg_14, rgb(122, 168, 182),
+                                   rgb(154, 179, 189));
+        row.badge = make_box(row.root, 0, 16, 0, 24, rgb(40, 62, 74), 255, 12);
+        lv_obj_set_width(row.badge, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_hor(row.badge, sc(12), 0);
+        row.badge_label =
+            make_centered_label(row.badge, "GET", fonts.bold_14, rgb(225, 237, 239));
+        lv_obj_align(row.badge, LV_ALIGN_RIGHT_MID, -sc(14), 0);
+        row.border = make_box(row.root, 0, 0, 590, 56, rgb(0, 0, 0), LV_OPA_TRANSP, 6);
+        lv_obj_set_style_border_width(row.border, sc_border(1), 0);
+        lv_obj_add_flag(row.root, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    ui_objs.dl_empty_box = make_box(ui_objs.dl_layer, 25, 112, 590, 150, rgb(24, 40, 51), 200, 6);
+    lv_obj_set_style_border_color(ui_objs.dl_empty_box, rgb(119, 150, 162), 0);
+    lv_obj_set_style_border_opa(ui_objs.dl_empty_box, 75, 0);
+    lv_obj_set_style_border_width(ui_objs.dl_empty_box, sc_border(1), 0);
+    ui_objs.dl_empty_title =
+        make_label(ui_objs.dl_empty_box, 24, 36, "", fonts.bold_20, rgb(238, 247, 249), 542);
+    ui_objs.dl_empty_sub =
+        make_label(ui_objs.dl_empty_box, 24, 70, "", fonts.reg_16, rgb(164, 188, 196), 542);
+    lv_label_set_long_mode(ui_objs.dl_empty_sub, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_add_flag(ui_objs.dl_empty_box, LV_OBJ_FLAG_HIDDEN);
+
+    ui_objs.dl_scrollbar_track =
+        make_box(ui_objs.dl_layer, 626, 112, 3, 304, rgb(255, 255, 255), 25, 2);
+    ui_objs.dl_scrollbar_thumb =
+        make_box(ui_objs.dl_layer, 626, 112, 3, 80, rgb(225, 237, 239), 180, 2);
+    lv_obj_add_flag(ui_objs.dl_scrollbar_track, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_objs.dl_scrollbar_thumb, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_objs.dl_layer, LV_OBJ_FLAG_HIDDEN);
 
     // Game Info screen
     ui_objs.info_layer = lv_obj_create(ui_objs.main_layer);
@@ -1075,6 +1278,83 @@ void create_ui_tree()
 
     create_toast(ui_objs.toast, ui_objs.main_layer);
     create_confirm_modal(ui_objs.confirm_modal, ui_objs.main_layer);
+
+    // On-screen keyboard modal for Downloader search
+    {
+        auto &osk = ui_objs.dl_osk;
+        osk.backdrop = make_box(ui_objs.main_layer, 0, 0, screen_width, screen_height,
+                                rgb(6, 13, 19), 195);
+        osk.card = make_box(osk.backdrop, 40, 96, 560, 276, rgb(20, 35, 45), 252, 8);
+        lv_obj_set_style_border_color(osk.card, rgb(195, 222, 230), 0);
+        lv_obj_set_style_border_opa(osk.card, 110, 0);
+        lv_obj_set_style_border_width(osk.card, sc_border(1), 0);
+
+        osk.input_box = make_box(osk.card, 22, 16, 516, 36, rgb(10, 19, 27), 255, 6);
+        lv_obj_set_style_border_color(osk.input_box, rgb(106, 198, 222), 0);
+        lv_obj_set_style_border_opa(osk.input_box, 180, 0);
+        lv_obj_set_style_border_width(osk.input_box, sc_border(1), 0);
+        osk.input_label =
+            make_label(osk.input_box, 12, 9, "_", fonts.reg_16, rgb(245, 250, 251), 492);
+
+        static constexpr const char *kKeyCaps[4][10] = {
+            { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" },
+            { "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P" },
+            { "A", "S", "D", "F", "G", "H", "J", "K", "L", "-" },
+            { "Z", "X", "C", "V", "B", "N", "M", ".", ":", "_" },
+        };
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 10; ++c) {
+                auto &kw = osk.char_keys[r][c];
+                kw.box = make_box(osk.card, 22.0f + c * 52.0f, 64.0f + r * 38.0f, 46, 32,
+                                  rgb(34, 54, 67), 255, 5);
+                kw.label = make_centered_label(kw.box, kKeyCaps[r][c], fonts.bold_16,
+                                               rgb(225, 237, 239));
+            }
+        }
+        static constexpr float kActX[4] = { 22.0f, 224.0f, 330.0f, 436.0f };
+        static constexpr float kActW[4] = { 196.0f, 100.0f, 100.0f, 102.0f };
+        static constexpr const char *kActText[4] = { "SPACE", "DEL", "CLEAR", "DONE" };
+        for (int c = 0; c < 4; ++c) {
+            auto &kw = osk.action_keys[c];
+            kw.box = make_box(osk.card, kActX[c], 220, kActW[c], 36, rgb(34, 54, 67), 255, 5);
+            kw.label = make_centered_label(kw.box, kActText[c], fonts.bold_14, rgb(225, 237, 239));
+        }
+        lv_obj_add_flag(osk.backdrop, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // Download confirm / progress modal
+    {
+        auto &m = ui_objs.dl_modal;
+        m.backdrop = make_box(ui_objs.main_layer, 0, 0, screen_width, screen_height,
+                              rgb(6, 13, 19), 195);
+        m.card = make_box(m.backdrop, 100, 132, 440, 204, rgb(20, 35, 45), 252, 8);
+        lv_obj_set_style_border_color(m.card, rgb(195, 222, 230), 0);
+        lv_obj_set_style_border_opa(m.card, 110, 0);
+        lv_obj_set_style_border_width(m.card, sc_border(1), 0);
+
+        m.title = make_label(m.card, 24, 20, "", fonts.bold_20, rgb(248, 251, 253), 392);
+        lv_obj_set_height(m.title, lv_font_get_line_height(fonts.bold_20));
+        lv_label_set_long_mode(m.title, LV_LABEL_LONG_MODE_DOTS);
+        m.meta = make_meta_pairs(m.card, 24, 48, 392, fonts.bold_14, rgb(94, 234, 212),
+                                 rgb(94, 234, 212));
+        m.body = make_label(m.card, 24, 78, "", fonts.reg_16, rgb(174, 193, 201), 392);
+        lv_label_set_long_mode(m.body, LV_LABEL_LONG_MODE_WRAP);
+
+        m.bar_track = make_box(m.card, 24, 114, 392, 10, rgb(255, 255, 255), 28, 5);
+        m.bar_fill = make_box(m.bar_track, 0, 0, 0, 10, rgb(45, 212, 191), 255, 5);
+
+        m.confirm_icon = lv_image_create(m.card);
+        init_clean_obj(m.confirm_icon, 0, 154, 22, 22);
+        lv_image_set_src(m.confirm_icon, &icon_key_a.dsc);
+        m.confirm_label = make_label(m.card, 0, 156, "INSTALL", fonts.bold_16, rgb(225, 237, 240));
+
+        m.cancel_icon = lv_image_create(m.card);
+        init_clean_obj(m.cancel_icon, 0, 154, 22, 22);
+        lv_image_set_src(m.cancel_icon, &icon_key_b.dsc);
+        m.cancel_label = make_label(m.card, 0, 156, "CANCEL", fonts.bold_16, rgb(225, 237, 240));
+
+        lv_obj_add_flag(m.backdrop, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void set_visible(lv_obj_t *obj, bool show)
@@ -1139,6 +1419,8 @@ void update_header_and_footer(const State &a)
     std::string name = "Vita2Native";
     if (a.screen == Screen::AllGames)
         name = "All Games";
+    else if (a.screen == Screen::Downloader)
+        name = "Downloader";
     else if (a.screen == Screen::WebUI)
         name = "Web UI";
     else if (a.screen == Screen::GameSettings)
@@ -1154,8 +1436,18 @@ void update_header_and_footer(const State &a)
         last_header_text = std::move(name);
     }
 
-    const char *select = a.screen == Screen::GameSettings ? "TOGGLE" : "SELECT";
+    const char *select = "SELECT";
+    if (a.screen == Screen::GameSettings)
+        select = "TOGGLE";
+    else if (a.screen == Screen::Downloader && a.dl_osk_open)
+        select = "KEY";
+    else if (a.screen == Screen::Downloader &&
+             (a.dl_modal == DownloadModal::Confirm || a.dl_focus == DownloadFocus::List))
+        select = "INSTALL";
+
     const char *back = a.screen != Screen::Home ? "BACK" : "EXIT";
+    if (a.screen == Screen::Downloader && a.dl_modal != DownloadModal::None)
+        back = "CANCEL";
     if (last_footer_back != back || last_footer_select != select) {
         lv_point_t back_sz{}, select_sz{};
         lv_text_get_size(&back_sz, back, fonts.bold_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
@@ -1228,13 +1520,18 @@ void sync_home(const State &a, Uint32 now)
     const float fp =
         a.focus_start ? ease_out(static_cast<float>(now - a.focus_start) / static_cast<float>(focus_duration))
                       : 1.0f;
-    for (int i = 0; i < 2; ++i) {
-        const float show = entrance(a, now, 240 + i * 80);
-        const HomeFocus target = i == 0 ? HomeFocus::AllGames : HomeFocus::WebUI;
+    for (int i = 0; i < 3; ++i) {
+        static constexpr HomeFocus kTargets[3] = {
+            HomeFocus::AllGames,
+            HomeFocus::Downloader,
+            HomeFocus::WebUI,
+        };
+        const float show = entrance(a, now, 240 + i * 65);
+        const HomeFocus target = kTargets[i];
         const float focused =
             (a.home_focus == target ? fp : 0.0f) + (a.previous_home_focus == target ? 1.0f - fp : 0.0f);
         auto &card = ui_objs.action_cards[i];
-        set_pos_if_changed(card.root, sc(25 + i * 301), sc(315.0f + 12.0f * (1.0f - show)));
+        set_pos_if_changed(card.root, sc(25 + i * 201), sc(315.0f + 12.0f * (1.0f - show)));
         set_opa_if_changed(card.root, opa_from_float(show));
         const lv_color_t border_c = rgb(187 + static_cast<int>(52 * focused),
                                         211 + static_cast<int>(37 * focused),
@@ -1309,6 +1606,240 @@ void sync_all_games(const State &a, Uint32 now)
         }
     }
     last_all_focus = a.all_focus;
+}
+
+void sync_downloader(const State &a, Uint32 now)
+{
+    const float bar_ent = entrance(a, now);
+    const float bar_off = 8.0f * (1.0f - bar_ent);
+    set_opa_if_changed(ui_objs.dl_search_box, opa_from_float(bar_ent));
+    set_pos_if_changed(ui_objs.dl_search_box, sc(25), sc(66.0f + bar_off));
+    set_opa_if_changed(ui_objs.dl_region_btn, opa_from_float(bar_ent));
+    set_pos_if_changed(ui_objs.dl_region_btn, sc(381), sc(66.0f + bar_off));
+    set_opa_if_changed(ui_objs.dl_refresh_btn, opa_from_float(bar_ent));
+    set_pos_if_changed(ui_objs.dl_refresh_btn, sc(507), sc(66.0f + bar_off));
+
+    const bool entered = (last_mode != ViewMode::Downloader);
+    const bool list_dirty =
+        entered || last_dl_revision != a.catalog_revision ||
+        last_dl_filter_rev != a.catalog_filter_revision || last_dl_games_rev != a.games_revision ||
+        last_dl_selected != a.dl_selected || last_dl_focus != a.dl_focus ||
+        last_dl_loading != a.catalog_loading || last_dl_error != a.catalog_error;
+
+    if (entered || last_dl_query != a.dl_query || last_dl_filter_rev != a.catalog_filter_revision ||
+        last_dl_loading != a.catalog_loading) {
+        if (a.dl_query.empty()) {
+            lv_label_set_text(ui_objs.dl_search_label, "Search titles...");
+            lv_obj_set_style_text_color(ui_objs.dl_search_label, rgb(135, 160, 170), 0);
+        } else {
+            lv_label_set_text(ui_objs.dl_search_label, a.dl_query.c_str());
+            lv_obj_set_style_text_color(ui_objs.dl_search_label, rgb(245, 250, 251), 0);
+        }
+        if (a.catalog_loaded) {
+            const std::string cnt = std::to_string(a.filtered_catalog.size());
+            lv_label_set_text(ui_objs.dl_search_count, cnt.c_str());
+        } else {
+            lv_label_set_text(ui_objs.dl_search_count, "");
+        }
+        lv_obj_align(ui_objs.dl_search_count, LV_ALIGN_RIGHT_MID, -sc(10), 0);
+        last_dl_query = a.dl_query;
+    }
+
+    if (entered || last_dl_region != a.dl_region_index) {
+        const std::string reg =
+            std::string("Region: ") +
+            kDownloadRegions[std::clamp(a.dl_region_index, 0, kDownloadRegionCount - 1)];
+        lv_label_set_text(ui_objs.dl_region_label, reg.c_str());
+        last_dl_region = a.dl_region_index;
+    }
+
+    if (entered || last_dl_focus != a.dl_focus) {
+        auto style_ctrl = [](lv_obj_t *border, bool focused) {
+            lv_obj_set_style_border_color(border,
+                                          focused ? rgb(248, 252, 255) : rgb(255, 255, 255), 0);
+            lv_obj_set_style_border_opa(border, focused ? 255 : 55, 0);
+            lv_obj_set_style_border_width(border, sc_border(focused ? 2 : 1), 0);
+        };
+        style_ctrl(ui_objs.dl_search_border, a.dl_focus == DownloadFocus::Search);
+        style_ctrl(ui_objs.dl_region_border, a.dl_focus == DownloadFocus::Region);
+        style_ctrl(ui_objs.dl_refresh_border, a.dl_focus == DownloadFocus::Refresh);
+    }
+
+    const int count = static_cast<int>(a.filtered_catalog.size());
+    constexpr int visible_rows = 5;
+    if (count == 0) {
+        for (int i = 0; i < visible_rows; ++i)
+            set_visible(ui_objs.dl_rows[i].root, false);
+        set_visible(ui_objs.dl_scrollbar_track, false);
+        set_visible(ui_objs.dl_scrollbar_thumb, false);
+        set_visible(ui_objs.dl_empty_box, true);
+
+        const float ent = entrance(a, now, 60);
+        set_pos_if_changed(ui_objs.dl_empty_box, sc(25), sc(112.0f + 10.0f * (1.0f - ent)));
+        set_opa_if_changed(ui_objs.dl_empty_box, opa_from_float(ent));
+
+        if (list_dirty) {
+            if (a.catalog_loading) {
+                lv_label_set_text(ui_objs.dl_empty_title, "Loading catalog...");
+                lv_label_set_text(ui_objs.dl_empty_sub,
+                                  "Downloading PSV_GAMES.tsv from nopaystation.com.");
+            } else if (!a.catalog_error.empty() && !a.catalog_loaded) {
+                lv_label_set_text(ui_objs.dl_empty_title, "Could not load catalog");
+                lv_label_set_text(ui_objs.dl_empty_sub, a.catalog_error.c_str());
+            } else {
+                lv_label_set_text(ui_objs.dl_empty_title, "No matching titles");
+                lv_label_set_text(ui_objs.dl_empty_sub,
+                                  "Clear your search or switch the region filter.");
+            }
+        }
+    } else {
+        set_visible(ui_objs.dl_empty_box, false);
+        if (a.dl_selected < dl_scroll_row)
+            dl_scroll_row = a.dl_selected;
+        if (a.dl_selected >= dl_scroll_row + visible_rows)
+            dl_scroll_row = a.dl_selected - visible_rows + 1;
+        dl_scroll_row = std::clamp(dl_scroll_row, 0, std::max(0, count - visible_rows));
+
+        for (int i = 0; i < visible_rows; ++i) {
+            const int idx = dl_scroll_row + i;
+            auto &row = ui_objs.dl_rows[i];
+            if (idx >= count) {
+                set_visible(row.root, false);
+                continue;
+            }
+            set_visible(row.root, true);
+            const float show = entrance(a, now, 50 + i * 35);
+            set_pos_if_changed(row.root, sc(25), sc(112.0f + i * 62.0f + 10.0f * (1.0f - show)));
+            set_opa_if_changed(row.root, opa_from_float(show));
+
+            if (list_dirty) {
+                const auto &entry = a.catalog[a.filtered_catalog[idx]];
+                const bool focused = (a.dl_focus == DownloadFocus::List && idx == a.dl_selected);
+                const bool installed = a.is_game_installed(entry.title_id);
+
+                lv_label_set_text(row.title, entry.name.c_str());
+                update_meta_pairs(row.meta, entry);
+                lv_obj_set_style_bg_color(row.root, focused ? rgb(30, 50, 63) : rgb(24, 40, 51), 0);
+                lv_obj_set_style_border_color(row.border,
+                                              focused ? rgb(248, 252, 255) : rgb(255, 255, 255), 0);
+                lv_obj_set_style_border_opa(row.border, focused ? 255 : 55, 0);
+                lv_obj_set_style_border_width(row.border, sc_border(focused ? 2 : 1), 0);
+
+                if (installed) {
+                    lv_label_set_text(row.badge_label, "INSTALLED");
+                    lv_obj_set_style_bg_color(row.badge, rgb(28, 72, 52), 0);
+                    lv_obj_set_style_text_color(row.badge_label, rgb(98, 212, 148), 0);
+                } else if (focused) {
+                    lv_label_set_text(row.badge_label, "INSTALL");
+                    lv_obj_set_style_bg_color(row.badge, rgb(45, 212, 191), 0);
+                    lv_obj_set_style_text_color(row.badge_label, rgb(7, 34, 31), 0);
+                } else {
+                    lv_label_set_text(row.badge_label, "GET");
+                    lv_obj_set_style_bg_color(row.badge, rgb(40, 62, 74), 0);
+                    lv_obj_set_style_text_color(row.badge_label, rgb(213, 232, 235), 0);
+                }
+                lv_obj_align(row.badge, LV_ALIGN_RIGHT_MID, -sc(14), 0);
+            }
+        }
+
+        const bool need_scroll = count > visible_rows;
+        set_visible(ui_objs.dl_scrollbar_track, need_scroll);
+        set_visible(ui_objs.dl_scrollbar_thumb, need_scroll);
+        if (need_scroll) {
+            constexpr float track_h = 304.0f;
+            const float thumb_h =
+                std::max(28.0f, track_h * static_cast<float>(visible_rows) / count);
+            const float max_scroll = static_cast<float>(count - visible_rows);
+            const float thumb_y = 112.0f + (track_h - thumb_h) * (dl_scroll_row / max_scroll);
+            lv_obj_set_height(ui_objs.dl_scrollbar_thumb, sc(thumb_h));
+            set_pos_if_changed(ui_objs.dl_scrollbar_thumb, sc(626), sc(thumb_y));
+        }
+    }
+
+    // On-screen keyboard overlay
+    if (entered || last_osk_open != a.dl_osk_open || last_osk_row != a.dl_osk_row ||
+        last_osk_col != a.dl_osk_col || last_dl_filter_rev != a.catalog_filter_revision) {
+        auto &osk = ui_objs.dl_osk;
+        set_visible(osk.backdrop, a.dl_osk_open);
+        if (a.dl_osk_open) {
+            const std::string preview = a.dl_query + "_";
+            lv_label_set_text(osk.input_label, preview.c_str());
+            auto style_key = [](OskKeyWidget &kw, bool active) {
+                lv_obj_set_style_bg_color(
+                    kw.box, active ? rgb(225, 237, 239) : rgb(34, 54, 67), 0);
+                lv_obj_set_style_text_color(
+                    kw.label, active ? rgb(14, 28, 35) : rgb(225, 237, 239), 0);
+            };
+            for (int r = 0; r < 4; ++r) {
+                for (int c = 0; c < 10; ++c)
+                    style_key(osk.char_keys[r][c], a.dl_osk_row == r && a.dl_osk_col == c);
+            }
+            for (int c = 0; c < 4; ++c)
+                style_key(osk.action_keys[c], a.dl_osk_row == 4 && a.dl_osk_col == c);
+        }
+        last_osk_open = a.dl_osk_open;
+        last_osk_row = a.dl_osk_row;
+        last_osk_col = a.dl_osk_col;
+    }
+
+    // Confirm / Progress modal
+    if (entered || last_dl_modal != a.dl_modal || last_dl_prog_rev != a.dl_progress_revision ||
+        last_dl_cancelling != a.dl_cancelling) {
+        auto &m = ui_objs.dl_modal;
+        set_visible(m.backdrop, a.dl_modal != DownloadModal::None);
+        if (a.dl_modal != DownloadModal::None && a.dl_target.has_value()) {
+            const auto &t = *a.dl_target;
+            lv_label_set_text(m.title, t.name.c_str());
+            update_meta_pairs(m.meta, t);
+
+            const bool is_prog = (a.dl_modal == DownloadModal::Progress);
+            set_visible(m.bar_track, is_prog);
+            set_visible(m.confirm_icon, !is_prog);
+            set_visible(m.confirm_label, !is_prog);
+
+            const int32_t right_edge = sc(416);
+            const int32_t icon_w = sc(22), icon_gap = sc(8), pair_gap = sc(22);
+            lv_point_t cancel_sz{};
+            lv_text_get_size(&cancel_sz, "CANCEL", fonts.bold_16, 0, 0, LV_COORD_MAX,
+                             LV_TEXT_FLAG_NONE);
+            const int32_t cancel_x = right_edge - (icon_w + icon_gap + cancel_sz.x);
+            lv_obj_set_pos(m.cancel_icon, cancel_x, sc(154));
+            lv_obj_set_pos(m.cancel_label, cancel_x + icon_w + icon_gap, sc(156));
+
+            if (!is_prog) {
+                lv_label_set_text(
+                    m.body,
+                    "Downloads .pkg from PlayStation CDN and installs to your library.");
+                lv_point_t ok_sz{};
+                lv_text_get_size(&ok_sz, "INSTALL", fonts.bold_16, 0, 0, LV_COORD_MAX,
+                                 LV_TEXT_FLAG_NONE);
+                const int32_t ok_x = cancel_x - pair_gap - (icon_w + icon_gap + ok_sz.x);
+                lv_obj_set_pos(m.confirm_icon, ok_x, sc(154));
+                lv_obj_set_pos(m.confirm_label, ok_x + icon_w + icon_gap, sc(156));
+                set_visible(m.cancel_icon, true);
+                set_visible(m.cancel_label, true);
+            } else {
+                lv_label_set_text(m.body, a.dl_status_text.empty() ? "Preparing..."
+                                                                   : a.dl_status_text.c_str());
+                const float frac = a.dl_progress >= 0.0f ? std::clamp(a.dl_progress, 0.0f, 1.0f) : 0.25f;
+                lv_obj_set_width(m.bar_fill, sc(392.0f * frac));
+                const bool show_cancel = !a.dl_cancelling;
+                set_visible(m.cancel_icon, show_cancel);
+                set_visible(m.cancel_label, show_cancel);
+            }
+        }
+        last_dl_modal = a.dl_modal;
+        last_dl_prog_rev = a.dl_progress_revision;
+        last_dl_cancelling = a.dl_cancelling;
+    }
+
+    last_dl_revision = a.catalog_revision;
+    last_dl_filter_rev = a.catalog_filter_revision;
+    last_dl_games_rev = a.games_revision;
+    last_dl_selected = a.dl_selected;
+    last_dl_focus = a.dl_focus;
+    last_dl_loading = a.catalog_loading;
+    last_dl_error = a.catalog_error;
 }
 
 void sync_web_ui(const State &a, Uint32 now)
@@ -1560,6 +2091,7 @@ void destroy_fonts()
     drop(fonts.bold_24);
     drop(fonts.bold_26);
     drop(fonts.bold_28);
+    drop(fonts.icon_14);
     drop(fonts.icon_18);
 }
 
@@ -1579,10 +2111,11 @@ bool init_fonts()
     fonts.bold_24 = mk(inter_bold, sizeof(inter_bold), 24);
     fonts.bold_26 = mk(inter_bold, sizeof(inter_bold), 26);
     fonts.bold_28 = mk(inter_bold, sizeof(inter_bold), 28);
+    fonts.icon_14 = mk(lucide_font, sizeof(lucide_font), 14);
     fonts.icon_18 = mk(lucide_font, sizeof(lucide_font), 18);
     return fonts.reg_14 && fonts.reg_16 && fonts.reg_18 && fonts.bold_14 && fonts.bold_16 &&
            fonts.bold_18 && fonts.bold_20 && fonts.bold_22 && fonts.bold_24 && fonts.bold_26 &&
-           fonts.bold_28 && fonts.icon_18;
+           fonts.bold_28 && fonts.icon_14 && fonts.icon_18;
 }
 } // namespace
 
@@ -1667,6 +2200,22 @@ void shutdown()
     last_settings_game = -1;
     last_settings_revision = -1;
     last_settings_focus = -1;
+    last_dl_revision = -1;
+    last_dl_filter_rev = -1;
+    last_dl_games_rev = -1;
+    last_dl_selected = -1;
+    last_dl_focus = DownloadFocus::List;
+    last_dl_region = -1;
+    last_dl_loading = false;
+    last_dl_error.clear();
+    last_dl_query.clear();
+    dl_scroll_row = 0;
+    last_osk_open = false;
+    last_osk_row = -1;
+    last_osk_col = -1;
+    last_dl_modal = DownloadModal::None;
+    last_dl_prog_rev = -1;
+    last_dl_cancelling = false;
     last_footer_select.clear();
     last_footer_back.clear();
 }
@@ -1681,6 +2230,8 @@ void sync(const State &a)
         mode = ViewMode::Splash;
     else if (a.screen == Screen::AllGames)
         mode = ViewMode::AllGames;
+    else if (a.screen == Screen::Downloader)
+        mode = ViewMode::Downloader;
     else if (a.screen == Screen::WebUI)
         mode = ViewMode::WebUI;
     else if (a.screen == Screen::GameInfo)
@@ -1695,6 +2246,7 @@ void sync(const State &a)
         set_visible(ui_objs.main_layer, show_main);
         set_visible(ui_objs.home_layer, mode == ViewMode::Home);
         set_visible(ui_objs.all_layer, mode == ViewMode::AllGames);
+        set_visible(ui_objs.dl_layer, mode == ViewMode::Downloader);
         set_visible(ui_objs.web_layer, mode == ViewMode::WebUI);
         set_visible(ui_objs.info_layer, mode == ViewMode::GameInfo);
         set_visible(ui_objs.settings_layer, mode == ViewMode::GameSettings);
@@ -1731,6 +2283,8 @@ void sync(const State &a)
         sync_home(a, now);
     else if (mode == ViewMode::AllGames)
         sync_all_games(a, now);
+    else if (mode == ViewMode::Downloader)
+        sync_downloader(a, now);
     else if (mode == ViewMode::WebUI)
         sync_web_ui(a, now);
     if (mode == ViewMode::GameInfo)

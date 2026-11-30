@@ -22,6 +22,10 @@ std::optional<Action> key_action(SDL_Keycode key)
     case SDLK_SPACE:
     case SDLK_KP_ENTER:
         return Action::Select;
+    case SDLK_PAGEUP:
+        return Action::PageUp;
+    case SDLK_PAGEDOWN:
+        return Action::PageDown;
     case SDLK_ESCAPE:
     case SDLK_BACKSPACE:
         return Action::Back;
@@ -40,6 +44,10 @@ std::optional<Action> controller_action(Uint8 button)
         return Action::Left;
     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
         return Action::Right;
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+        return Action::PageUp;
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+        return Action::PageDown;
     case SDL_CONTROLLER_BUTTON_A:
         return Action::Select;
     case SDL_CONTROLLER_BUTTON_B:
@@ -101,7 +109,19 @@ void Input::handle(const SDL_Event &event, State &state)
             joystick_ = nullptr;
         }
         break;
+    case SDL_TEXTINPUT:
+        if (state.text_input_active())
+            state.text_input(event.text.text);
+        break;
     case SDL_KEYDOWN:
+        if (state.text_input_active()) {
+            if (event.key.keysym.sym == SDLK_BACKSPACE) {
+                state.text_backspace();
+                break;
+            }
+            if (event.key.keysym.sym == SDLK_SPACE)
+                break; // Delivered via SDL_TEXTINPUT when active.
+        }
         if (auto action = key_action(event.key.keysym.sym))
             state.action(*action);
         break;
@@ -114,6 +134,10 @@ void Input::handle(const SDL_Event &event, State &state)
             state.action(Action::Select);
         else if (joystick_ && event.jbutton.button == 1)
             state.action(Action::Back);
+        else if (joystick_ && event.jbutton.button == 4)
+            state.action(Action::PageUp);
+        else if (joystick_ && event.jbutton.button == 5)
+            state.action(Action::PageDown);
         break;
     case SDL_JOYHATMOTION:
         if (joystick_) {

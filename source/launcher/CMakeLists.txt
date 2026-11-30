@@ -3,6 +3,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(launcher LANGUAGES C CXX)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL2 REQUIRED sdl2)
+    pkg_check_modules(CURL REQUIRED libcurl)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(CURL REQUIRED libcurl)
 endif()
 # Pinned submodules keep native and cross builds reproducible and offline.
 set(TOMLPLUSPLUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/tomlplusplus")
@@ -15,6 +19,14 @@ if(NOT EXISTS "${TOMLPLUSPLUS_DIR}/include/toml++/toml.hpp" OR
    NOT EXISTS "${STB_DIR}/stb_image.h")
     message(FATAL_ERROR "Launcher dependencies missing; run git submodule update --init --recursive")
 endif()
+
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+
+# Link the shared package extraction pipeline into the launcher.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../package"
+                 "${CMAKE_CURRENT_BINARY_DIR}/package")
+
 set(LUNASVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory("${LUNASVG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lunasvg" EXCLUDE_FROM_ALL)
 
@@ -26,10 +38,6 @@ add_subdirectory("${LVGL_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lvgl" EXCLUDE_FROM_A
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(lvgl PRIVATE -w)
 endif()
-
-# Link the shared package extraction pipeline into the launcher.
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../package"
-                 "${CMAKE_CURRENT_BINARY_DIR}/package")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 function(embed_asset file name)
@@ -52,6 +60,8 @@ endif()
 add_executable(launcher
     main.cpp
     config.cpp
+    http_client.cpp
+    nopaystation.cpp
     library.cpp
     logo.cpp
     state.cpp
@@ -67,8 +77,8 @@ if(APPLE)
 endif()
 set_source_files_properties(stb_impl.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_features(launcher PRIVATE cxx_std_17)
-target_include_directories(launcher PRIVATE ${SDL2_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(launcher PRIVATE ${SDL2_INCLUDE_DIRS} ${CURL_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(launcher SYSTEM PRIVATE "${TOMLPLUSPLUS_DIR}/include" "${STB_DIR}")
-target_link_directories(launcher PRIVATE ${SDL2_LIBRARY_DIRS})
-target_link_libraries(launcher PRIVATE ${SDL2_LIBRARIES} v2n_extract_core Threads::Threads lunasvg::lunasvg lvgl::lvgl)
+target_link_directories(launcher PRIVATE ${SDL2_LIBRARY_DIRS} ${CURL_LIBRARY_DIRS})
+target_link_libraries(launcher PRIVATE ${SDL2_LIBRARIES} ${CURL_LIBRARIES} v2n_extract_core OpenSSL::Crypto Threads::Threads lunasvg::lunasvg lvgl::lvgl)
 target_compile_options(launcher PRIVATE -Wall -Wextra -Wno-unused-function)

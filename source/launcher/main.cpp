@@ -29,6 +29,58 @@ void configure_snapshot(State &state)
         state.screen = Screen::WebUI;
     if (screen && strcmp(screen, "all") == 0)
         state.screen = Screen::AllGames;
+    if (screen && strcmp(screen, "downloader") == 0) {
+        state.screen = Screen::Downloader;
+        state.catalog = {
+            { "PCSA00001", "US", "ModNation Racers: Road Trip", "http://example.com/1.pkg", "z1", "", 1566749952 },
+            { "PCSA00003", "US", "Sound Shapes", "http://example.com/3.pkg", "z3", "", 1015856544 },
+            { "PCSB00041", "EU", "Gravity Rush", "http://example.com/4.pkg", "z4", "", 1450000000 },
+            { "PCSE01177", "US", "Iconoclasts", "http://example.com/5.pkg", "z5", "", 512000000 },
+            { "PCSG00312", "JP", "J-STARS Victory VS AR Appli", "http://example.com/6.pkg", "z6", "", 229297056 },
+        };
+        state.catalog_loaded = true;
+        ++state.catalog_revision;
+        state.rebuild_catalog_filter();
+        state.dl_focus = DownloadFocus::List;
+    }
+    if (screen && strcmp(screen, "downloader-osk") == 0) {
+        state.screen = Screen::Downloader;
+        state.catalog = {
+            { "PCSA00003", "US", "Sound Shapes", "http://example.com/3.pkg", "z3", "", 1015856544 },
+        };
+        state.catalog_loaded = true;
+        ++state.catalog_revision;
+        state.dl_query = "sound";
+        state.rebuild_catalog_filter();
+        state.dl_focus = DownloadFocus::Search;
+        state.dl_osk_open = true;
+        state.dl_osk_row = 1;
+        state.dl_osk_col = 2;
+    }
+    if (screen && strcmp(screen, "downloader-confirm") == 0) {
+        state.screen = Screen::Downloader;
+        NpsEntry sample{ "PCSA00003", "US", "Sound Shapes", "http://example.com/3.pkg", "z3", "", 1015856544 };
+        state.catalog = { sample };
+        state.catalog_loaded = true;
+        ++state.catalog_revision;
+        state.rebuild_catalog_filter();
+        state.dl_focus = DownloadFocus::List;
+        state.dl_target = sample;
+        state.dl_modal = DownloadModal::Confirm;
+    }
+    if (screen && strcmp(screen, "downloader-progress") == 0) {
+        state.screen = Screen::Downloader;
+        NpsEntry sample{ "PCSA00003", "US", "Sound Shapes", "http://example.com/3.pkg", "z3", "", 1015856544 };
+        state.catalog = { sample };
+        state.catalog_loaded = true;
+        ++state.catalog_revision;
+        state.rebuild_catalog_filter();
+        state.dl_focus = DownloadFocus::List;
+        state.dl_target = sample;
+        state.dl_modal = DownloadModal::Progress;
+        state.dl_progress = 0.45f;
+        state.dl_status_text = "Downloading 432.5 / 968.8 MB (45%)";
+    }
     if (screen && strcmp(screen, "game-info") == 0 && !state.games.empty())
         state.open_game_info(0, Screen::Home);
     if (screen && strcmp(screen, "game-info-settings") == 0 && !state.games.empty()) {
@@ -109,8 +161,17 @@ std::optional<LaunchRequest> run(SDL_Renderer *renderer, SDL_Texture *texture,
     bool need_present = true;
     bool was_splash = true;
     bool was_animating = false;
+    bool text_input_on = false;
     while (state.running) {
         const auto before = state.visible_state();
+        const bool want_text = state.text_input_active();
+        if (want_text != text_input_on) {
+            if (want_text)
+                SDL_StartTextInput();
+            else
+                SDL_StopTextInput();
+            text_input_on = want_text;
+        }
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_WINDOWEVENT &&
@@ -152,6 +213,8 @@ std::optional<LaunchRequest> run(SDL_Renderer *renderer, SDL_Texture *texture,
         }
         SDL_Delay(16);
     }
+    if (text_input_on)
+        SDL_StopTextInput();
     return state.launch_request;
 }
 } // namespace
