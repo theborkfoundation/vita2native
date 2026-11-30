@@ -182,6 +182,25 @@ EXPORT(SceNpManager, 0xAF0073B2, int, sceNpManagerGetContentRatingFlag, int *is_
     return 0;
 }
 
+/*
+ * The account region is unknown here. Vita3K reports success without filling
+ * the caller's structure; titles call this before choosing regional assets and
+ * an unresolved-import error is not an option they expect.
+ */
+EXPORT(SceNpManager, 0xFE835967, int, sceNpManagerGetAccountRegion, void)
+{
+    NP_LOG("sceNpManagerGetAccountRegion");
+    return 0;
+}
+
+EXPORT(SceNpManager, 0x60C575B1, int, sceNpManagerGetChatRestrictionFlag, int *is_restricted)
+{
+    NP_LOG("sceNpManagerGetChatRestrictionFlag");
+    if (is_restricted)
+        *is_restricted = 0;
+    return 0;
+}
+
 /* ------------------------------------------------------------ SceNpBasic */
 
 EXPORT(SceNpBasic, 0xEFB91A99, int, sceNpBasicInit, void)
