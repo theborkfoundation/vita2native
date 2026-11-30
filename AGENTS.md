@@ -50,6 +50,29 @@ directory and an empty `CMAKE_EXE_LINKER_FLAGS`. The `vm` bed runs aarch64
 natively; it has no display, so use `SDL_VIDEODRIVER=offscreen` for a load check
 and a display-backed bed for GL.
 
+The host utilities are `source/utils`, which builds `v2n-utils` natively (no
+cross toolchain). It links the same `source/package` extraction pipeline and the
+`source/download` catalog/download core as the launcher:
+
+```sh
+cmake -S source/utils --preset macos     # or --preset linux
+cmake --build build/utils-macos
+```
+
+The artifact is `build/utils-macos/v2n-utils`:
+
+```sh
+build/utils-macos/v2n-utils extract --pkg game.pkg --work-bin work.bin --out ~/tests/apps
+build/utils-macos/v2n-utils download PCSA00003 --out ~/tests/apps
+```
+
+`extract` peels the pkg, PFS and SELF layers. `download` matches a title ID
+exactly in the NoPayStation `PSV_GAMES.tsv`, fetches the `.pkg`, verifies the
+catalog's SHA-256 when present and installs `<out>/<TITLE_ID>/`; the zRIF in the
+catalog is the license, so no `work.bin` is required. Both commands share the
+launcher's pipeline, and engine chatter from psvpfstools/libzrif goes to stderr
+so `download --json` stays parseable.
+
 ## Staging the binary
 
 **Copy it as `vita2native`, into `~/vita2native/` on the test bed:**
@@ -92,6 +115,10 @@ Use `pkill -x`, which matches the process name only. `pkill -f vita2native`
 also matches the shell running the command and kills your own SSH session.
 
 ## Staging a title from Vita3K
+
+For a title in the NoPayStation catalog, `v2n-utils download <TITLE_ID> --out
+~/tests/apps` replaces this whole procedure: the catalog supplies the zRIF, so
+there is nothing to decrypt out of Vita3K.
 
 Vita3K decrypts a title the first time it runs it and caches the result beside
 the installed copy, in its data directory (macOS:

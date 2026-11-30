@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <packages/sce_types.h>
 #include <rif2zrif.h>
 #include <zRIF/keyflate.h>
@@ -29,6 +30,24 @@
 namespace fs = std::filesystem;
 
 static const char *kSelfMagic = "SCE\0";
+
+namespace
+{
+// psvpfstools and libzrif print diagnostics with std::cout. Send them to
+// stderr so a caller's stdout stays free for its own machine-readable output.
+class CoutToCerr {
+  public:
+    CoutToCerr() : saved_(std::cout.rdbuf(std::cerr.rdbuf())) { }
+    ~CoutToCerr()
+    {
+        std::cout.flush();
+        std::cout.rdbuf(saved_);
+    }
+
+  private:
+    std::streambuf *saved_;
+};
+} // namespace
 
 static bool read_license(const std::string &path, std::string &zrif_out, std::string &error)
 {
@@ -107,6 +126,7 @@ static void decrypt_self_tree(const fs::path &root, const uint8_t klic[16], unsi
 
 int v2n_extract_package(const V2nExtractOptions &options)
 {
+    CoutToCerr cout_to_cerr;
     std::FILE *out = options.log ? options.log : stdout;
     std::FILE *err = options.log ? options.log : stderr;
     auto progress = [&](const char *message) {

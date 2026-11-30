@@ -1,16 +1,14 @@
 #include "state.h"
 #include "extract.h"
-#include "http_client.h"
+#include "install.h"
+#include "staging.h"
 #include "web_server.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 #include <atomic>
-#include <cerrno>
-#include <chrono>
 #include <condition_variable>
-#include <fcntl.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,18 +19,21 @@
 #include <sstream>
 #include <thread>
 #include <utility>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#ifndef RENAME_NOREPLACE
-#define RENAME_NOREPLACE (1 << 0)
-#endif
-#elif defined(__APPLE__)
-#include <sys/stdio.h>
-#endif
 
 namespace launcher
 {
+using v2n::CatalogFetchOptions;
+using v2n::CatalogFetchResult;
+using v2n::download_and_install;
+using v2n::fetch_catalog;
+using v2n::finalize_staged_title;
+using v2n::InstallOutcome;
+using v2n::InstallProgress;
+using v2n::InstallRequest;
+using v2n::InstallResult;
+using v2n::InstallStage;
+using v2n::nps_games_tsv_url;
+
 namespace
 {
 bool is_valid_title_id(const std::string &id)
@@ -62,23 +63,6 @@ std::vector<std::string> split_lines(const std::string &s)
         pos = nl + 1;
     }
     return out;
-}
-
-// Staging and the destination share a directory/filesystem. Never replace an
-// existing title, even if it appears after the import begins.
-int move_title_no_replace(const fs::path &from, const fs::path &to)
-{
-#ifdef __linux__
-    return static_cast<int>(syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD,
-                                    to.c_str(), RENAME_NOREPLACE));
-#elif defined(__APPLE__)
-    return renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
-#else
-    (void)from;
-    (void)to;
-    errno = ENOTSUP;
-    return -1;
-#endif
 }
 
 struct ImportEvent {
@@ -129,43 +113,6 @@ template <typename Event> class BoundedQueue {
 
 // Shared directory scan + non-replacing move used by both local/Web import and
 // Downloader installs. Cleans up stage_dir on success or duplicate.
-bool finalize_staged_title(const fs::path &stage_dir, const fs::path &games_path,
-                           std::string &title_id_out, std::string &short_status_out,
-                           std::string &error_msg_out)
-{
-    std::error_code ec;
-    std::vector<fs::path> outputs;
-    fs::directory_iterator it(stage_dir, ec), end;
-    while (!ec && it != end) {
-        if (it->is_directory(ec) && it->path().filename().string().rfind(".v2n-temp-", 0) != 0)
-            outputs.push_back(it->path());
-        it.increment(ec);
-    }
-    if (ec || outputs.size() != 1) {
-        short_status_out = "Output invalid";
-        error_msg_out = "Import output invalid. See staging folder.";
-        return false;
-    }
-
-    title_id_out = outputs[0].filename().string();
-    const fs::path dest = games_path / title_id_out;
-    if (move_title_no_replace(outputs[0], dest) != 0) {
-        if (errno == EEXIST || errno == ENOTEMPTY) {
-            fs::remove_all(stage_dir, ec);
-            short_status_out = "Already exists";
-            error_msg_out = "Title already exists: " + title_id_out;
-        } else {
-            fprintf(stderr, "Could not move title from %s to %s: %s\n", stage_dir.string().c_str(),
-                    dest.string().c_str(), std::strerror(errno));
-            short_status_out = "Move failed";
-            error_msg_out = "Could not move title. Saved in " + stage_dir.string();
-        }
-        return false;
-    }
-    fs::remove_all(stage_dir, ec);
-    return true;
-}
-
 struct CatalogEvent {
     bool ok = false;
     std::vector<NpsEntry> entries;
@@ -202,43 +149,15 @@ class CatalogWorker {
   private:
     void run()
     {
+        CatalogFetchOptions options;
+        options.url = nps_games_tsv_url;
+        options.cache_path = cache_path_;
+        options.force_refresh = force_refresh_;
+
+        CatalogFetchResult result;
         CatalogEvent ev;
-        if (!force_refresh_ && load_nps_cache(cache_path_, ev.entries)) {
-            ev.ok = true;
-            queue_.send(std::move(ev));
-            return;
-        }
-
-        std::string body;
-        std::string err;
-        if (!http_get_to_memory(nps_games_tsv_url, body, err, &cancel_)) {
-            if (load_nps_cache(cache_path_, ev.entries)) {
-                ev.ok = true;
-                ev.error = "Using cached catalog (" + err + ")";
-            } else {
-                ev.ok = false;
-                ev.error = err.empty() ? "Could not download PSV_GAMES.tsv." : err;
-            }
-            queue_.send(std::move(ev));
-            return;
-        }
-
-        ev.entries = parse_nps_tsv(body);
-        if (ev.entries.empty()) {
-            if (load_nps_cache(cache_path_, ev.entries)) {
-                ev.ok = true;
-                ev.error = "Downloaded catalog empty; using cache.";
-            } else {
-                ev.ok = false;
-                ev.error = "No valid PSV games found in PSV_GAMES.tsv.";
-            }
-            queue_.send(std::move(ev));
-            return;
-        }
-
-        std::string cache_err;
-        save_nps_cache(cache_path_, body, cache_err);
-        ev.ok = true;
+        ev.ok = fetch_catalog(options, ev.entries, result, &cancel_);
+        ev.error = result.error;
         queue_.send(std::move(ev));
     }
 
@@ -251,8 +170,8 @@ class CatalogWorker {
 
 class DownloadWorker {
   public:
-    DownloadWorker(NpsEntry entry, fs::path dl_dir, fs::path stage_dir)
-        : entry_(std::move(entry)), dl_dir_(std::move(dl_dir)), stage_dir_(std::move(stage_dir)),
+    DownloadWorker(NpsEntry entry, fs::path out_dir, fs::path work_dir)
+        : entry_(std::move(entry)), out_dir_(std::move(out_dir)), work_dir_(std::move(work_dir)),
           thread_([this] { run(); })
     {
     }
@@ -272,123 +191,33 @@ class DownloadWorker {
   private:
     void run()
     {
-        const fs::path pkg_path = dl_dir_ / (entry_.title_id + ".pkg");
-        auto send_prog = [&](std::string text, float pct) {
-            queue_.send({ DownloadEvent::Kind::Progress, std::move(text), pct, false, 0 });
-        };
+        InstallRequest request;
+        request.entry = entry_;
+        request.out_dir = out_dir_;
+        request.work_dir = work_dir_;
 
-        auto last_emit = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-        int last_pct = -1;
-        std::string err;
-        send_prog("Connecting...", 0.0f);
+        const InstallOutcome outcome = download_and_install(
+            request,
+            [this](const InstallProgress &progress) {
+                if (progress.stage != InstallStage::Downloading &&
+                    progress.stage != InstallStage::Verifying)
+                    extracting_.store(true);
+                queue_.send({ DownloadEvent::Kind::Progress, progress.text, progress.fraction,
+                              false, 0 });
+            },
+            &cancel_);
 
-        const bool fetched = http_get_to_file(
-            entry_.pkg_url, pkg_path, err, &cancel_, [&](uint64_t done, uint64_t total) {
-                const uint64_t eff_total = total > 0 ? total : entry_.file_size;
-                const int pct = eff_total > 0
-                                    ? static_cast<int>(std::min<uint64_t>(100, (done * 100) / eff_total))
-                                    : -1;
-                const auto now = std::chrono::steady_clock::now();
-                const bool due = (now - last_emit >= std::chrono::milliseconds(150)) ||
-                                 (pct >= 0 && pct != last_pct) ||
-                                 (eff_total > 0 && done >= eff_total);
-                if (!due)
-                    return;
-                last_emit = now;
-                last_pct = pct;
-
-                std::string text = "Downloading " + format_byte_size(done);
-                float bar = -1.0f;
-                if (eff_total > 0) {
-                    text += " / " + format_byte_size(eff_total) + " (" + std::to_string(pct) + "%)";
-                    bar = 0.80f * static_cast<float>(done) / static_cast<float>(eff_total);
-                }
-                send_prog(std::move(text), bar);
-            });
-
-        if (!fetched) {
-            std::error_code ec;
-            fs::remove_all(dl_dir_, ec);
-            fs::remove_all(stage_dir_, ec);
-            queue_.send({ DownloadEvent::Kind::Finished, err, 0.0f, cancel_.load(), 1 });
+        if (outcome.result == InstallResult::Ok) {
+            queue_.send({ DownloadEvent::Kind::Finished, "Installed", 1.0f, false, 0 });
             return;
         }
-
-        if (cancel_.load()) {
-            std::error_code ec;
-            fs::remove_all(dl_dir_, ec);
-            fs::remove_all(stage_dir_, ec);
-            queue_.send({ DownloadEvent::Kind::Finished, "Download cancelled.", 0.0f, true, 1 });
-            return;
-        }
-
-        if (!entry_.sha256.empty()) {
-            send_prog("Verifying package SHA-256...", 0.82f);
-            if (!verify_file_sha256(pkg_path, entry_.sha256, err)) {
-                std::error_code ec;
-                fs::remove_all(dl_dir_, ec);
-                fs::remove_all(stage_dir_, ec);
-                queue_.send({ DownloadEvent::Kind::Finished, err, 0.0f, false, 1 });
-                return;
-            }
-        }
-
-        if (cancel_.load()) {
-            std::error_code ec;
-            fs::remove_all(dl_dir_, ec);
-            fs::remove_all(stage_dir_, ec);
-            queue_.send({ DownloadEvent::Kind::Finished, "Download cancelled.", 0.0f, true, 1 });
-            return;
-        }
-
-        extracting_.store(true);
-        int result = -1;
-        const std::string log_path = (stage_dir_ / "import.log").string();
-        std::FILE *log = std::fopen(log_path.c_str(), "w");
-        if (log) {
-            result = 1;
-            try {
-                V2nExtractOptions options;
-                const std::string pkg_str = pkg_path.string();
-                const std::string stage_str = stage_dir_.string();
-                options.pkg_path = pkg_str.c_str();
-                options.zrif = entry_.zrif.c_str();
-                options.out_dir = stage_str.c_str();
-                options.log = log;
-                options.progress_context = this;
-                options.progress = [](void *context, const char *message) {
-                    auto *self = static_cast<DownloadWorker *>(context);
-                    float pct = 0.85f;
-                    if (std::strstr(message, "game files"))
-                        pct = 0.90f;
-                    else if (std::strstr(message, "executables"))
-                        pct = 0.96f;
-                    self->queue_.send({ DownloadEvent::Kind::Progress, message, pct, false, 0 });
-                };
-                result = v2n_extract_package(options);
-            } catch (const std::exception &e) {
-                std::fprintf(log, "Download install failed: %s\n", e.what());
-            } catch (...) {
-                std::fprintf(log, "Download install failed: unexpected exception\n");
-            }
-            std::fclose(log);
-        }
-
-        std::error_code ec;
-        fs::remove_all(dl_dir_, ec);
-        if (result != 0) {
-            const std::string msg =
-                result < 0 ? "Could not create import log."
-                           : "Install failed. Log: " + (stage_dir_ / "import.log").string();
-            queue_.send({ DownloadEvent::Kind::Finished, msg, 0.0f, false, result });
-            return;
-        }
-        queue_.send({ DownloadEvent::Kind::Finished, "Installed", 1.0f, false, 0 });
+        const bool cancelled = outcome.result == InstallResult::Cancelled;
+        queue_.send({ DownloadEvent::Kind::Finished, outcome.error, 0.0f, cancelled, 1 });
     }
 
     NpsEntry entry_;
-    fs::path dl_dir_;
-    fs::path stage_dir_;
+    fs::path out_dir_;
+    fs::path work_dir_;
     std::atomic<bool> cancel_{ false };
     std::atomic<bool> extracting_{ false };
     BoundedQueue<DownloadEvent> queue_;
@@ -508,19 +337,14 @@ void State::start_download_install(const NpsEntry &entry)
         return p ? fs::path(p) : fs::path{};
     };
 
-    const fs::path dl_dir = make_temp_dir(".v2n-dl-XXXXXX");
-    const fs::path stage_dir = make_temp_dir(".v2n-import-XXXXXX");
-    if (dl_dir.empty() || stage_dir.empty()) {
-        if (!dl_dir.empty())
-            fs::remove_all(dl_dir, ec);
-        if (!stage_dir.empty())
-            fs::remove_all(stage_dir, ec);
+    const fs::path work_dir = make_temp_dir(".v2n-work-XXXXXX");
+    if (work_dir.empty()) {
         dl_modal = DownloadModal::None;
         show_toast("Could not create staging directories.", ToastKind::Error);
         return;
     }
 
-    stage = stage_dir;
+    stage = work_dir;
     dl_target = entry;
     dl_modal = DownloadModal::Progress;
     dl_cancelling = false;
@@ -529,10 +353,9 @@ void State::start_download_install(const NpsEntry &entry)
     ++dl_progress_revision;
 
     try {
-        dl_worker = std::make_unique<DownloadWorker>(entry, dl_dir, stage_dir);
+        dl_worker = std::make_unique<DownloadWorker>(entry, config.games_path, work_dir);
     } catch (const std::exception &) {
-        fs::remove_all(dl_dir, ec);
-        fs::remove_all(stage_dir, ec);
+        fs::remove_all(work_dir, ec);
         stage.clear();
         dl_modal = DownloadModal::None;
         show_toast("Could not start download worker.", ToastKind::Error);
@@ -963,24 +786,28 @@ void State::poll()
                 dl_target.has_value() ? (dl_target->name + " (" + dl_target->title_id + ")")
                                       : "Title";
             if (dev.result != 0) {
+                std::error_code ec;
                 if (dev.cancelled) {
-                    std::error_code ec;
                     fs::remove_all(stage, ec);
                     stage.clear();
                     show_toast("Download cancelled.", ToastKind::Info);
                 } else {
                     show_toast(dev.text.empty() ? "Download failed." : dev.text, ToastKind::Error);
+                    // Extraction failures keep <work>/stage with import.log; every
+                    // other failure has already cleaned up, so drop the work dir.
+                    if (!fs::exists(stage / "stage", ec) && !fs::exists(stage / "pkg", ec)) {
+                        fs::remove_all(stage, ec);
+                        stage.clear();
+                    }
                 }
                 dl_target.reset();
                 return;
             }
 
-            std::string title_id, short_err, err_msg;
-            if (!finalize_staged_title(stage, config.games_path, title_id, short_err, err_msg)) {
-                show_toast(err_msg, ToastKind::Error);
-                dl_target.reset();
-                return;
-            }
+            const std::string title_id =
+                dl_target.has_value() ? dl_target->title_id : std::string{};
+            std::error_code ec;
+            fs::remove_all(stage, ec);
             stage.clear();
             refresh_games();
             std::string display_title = fallback_title;

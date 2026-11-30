@@ -8,7 +8,7 @@
 #include <mutex>
 #include <system_error>
 
-namespace launcher
+namespace v2n
 {
 namespace fs = std::filesystem;
 
@@ -207,4 +207,4 @@ bool verify_file_sha256(const fs::path &path, const std::string &expected_hex, s
     }
     return true;
 }
-} // namespace launcher
+} // namespace v2n

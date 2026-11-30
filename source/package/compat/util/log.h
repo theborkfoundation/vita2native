@@ -44,7 +44,7 @@ void log_line(const char *level, const char *format, Args &&...args)
     } else {
         text = format;
     }
-    std::fprintf(stderr, "v2n-extract: %s: %s\n", level, text.c_str());
+    std::fprintf(stderr, "v2n-utils: %s: %s\n", level, text.c_str());
 }
 
 } // namespace v2n_compat

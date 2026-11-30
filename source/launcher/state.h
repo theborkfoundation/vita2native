@@ -18,6 +18,11 @@ namespace launcher
 {
 namespace fs = std::filesystem;
 
+// Shared catalog/download core (source/download).
+using v2n::NpsEntry;
+using v2n::filter_nps_entries;
+using v2n::format_byte_size;
+
 enum class Screen {
     Home,
     WebUI,

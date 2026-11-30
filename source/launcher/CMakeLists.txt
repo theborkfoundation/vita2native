@@ -3,10 +3,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(launcher LANGUAGES C CXX)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL2 REQUIRED sdl2)
-    pkg_check_modules(CURL REQUIRED libcurl)
-else()
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(CURL REQUIRED libcurl)
 endif()
 # Pinned submodules keep native and cross builds reproducible and offline.
 set(TOMLPLUSPLUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external/tomlplusplus")
@@ -24,12 +20,12 @@ if(NOT EXISTS "${TOMLPLUSPLUS_DIR}/include/toml++/toml.hpp" OR
     message(FATAL_ERROR "Launcher dependencies missing; run git submodule update --init --recursive")
 endif()
 
-set(OPENSSL_USE_STATIC_LIBS TRUE)
-find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
-
 # Link the shared package extraction pipeline into the launcher.
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../package"
                  "${CMAKE_CURRENT_BINARY_DIR}/package")
+# Catalog and download/install core shared with v2n-utils.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../download"
+                 "${CMAKE_CURRENT_BINARY_DIR}/download")
 
 set(LUNASVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory("${LUNASVG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lunasvg" EXCLUDE_FROM_ALL)
@@ -64,8 +60,6 @@ endif()
 add_executable(launcher
     main.cpp
     config.cpp
-    http_client.cpp
-    nopaystation.cpp
     library.cpp
     logo.cpp
     state.cpp
@@ -81,12 +75,12 @@ if(APPLE)
 endif()
 set_source_files_properties(stb_impl.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_features(launcher PRIVATE cxx_std_17)
-target_include_directories(launcher PRIVATE ${SDL2_INCLUDE_DIRS} ${CURL_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(launcher PRIVATE ${SDL2_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(launcher SYSTEM PRIVATE
     "${TOMLPLUSPLUS_DIR}/include"
     "${STB_DIR}"
     "${CPPHTTPLIB_DIR}"
     "${JSON_DIR}/single_include")
-target_link_directories(launcher PRIVATE ${SDL2_LIBRARY_DIRS} ${CURL_LIBRARY_DIRS})
-target_link_libraries(launcher PRIVATE ${SDL2_LIBRARIES} ${CURL_LIBRARIES} v2n_extract_core OpenSSL::Crypto Threads::Threads lunasvg::lunasvg lvgl::lvgl)
+target_link_directories(launcher PRIVATE ${SDL2_LIBRARY_DIRS})
+target_link_libraries(launcher PRIVATE ${SDL2_LIBRARIES} v2n_download_core Threads::Threads lunasvg::lunasvg lvgl::lvgl)
 target_compile_options(launcher PRIVATE -Wall -Wextra -Wno-unused-function)

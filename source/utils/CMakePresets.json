@@ -1,0 +1,31 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": { "major": 3, "minor": 19, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "macos",
+            "displayName": "v2n-utils (native macOS)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/../../build/utils-macos",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_PREFIX_PATH": "/opt/homebrew/opt/openssl@3;/usr/local/opt/openssl@3"
+            }
+        },
+        {
+            "name": "linux",
+            "displayName": "v2n-utils (native Linux)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/../../build/utils-linux",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "macos", "configurePreset": "macos" },
+        { "name": "linux", "configurePreset": "linux" }
+    ]
+}

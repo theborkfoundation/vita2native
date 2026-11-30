@@ -222,8 +222,6 @@ In `tools/`:
 
 - `debian-sysroot.py` — populates `build/sysroot-armhf` from Debian, pinned by
   `sysroots/armhf.lock` so a point release cannot change what gets linked.
-- `v2n-extract` — turns a `.pkg` plus its `work.bin` license into a runnable
-  directory, peeling the pkg, PFS and SELF layers.
 - `ctrl_test` — a guest executable that draws the live pad state, for checking
   controller mapping end to end.
 - `fps_chart.py` — serves a live FPS chart from `VITA2NATIVE_DEBUG_METRICS_FILE` on
@@ -232,6 +230,24 @@ In `tools/`:
   PNG, with no dependencies beyond the standard library.
 - `gdb/live-attach.gdb` — attaches to a running process and stops on the guest's
   fatal signal, dumping registers and its stack.
+
+## Utilities
+
+`source/utils` builds `v2n-utils`, the host-side counterpart to the launcher. It
+shares `source/package` and `source/download` with it and has no cross-toolchain
+setup:
+
+```sh
+cmake -S source/utils --preset macos   # or --preset linux
+cmake --build build/utils-macos
+```
+
+- `v2n-utils extract --pkg game.pkg --work-bin work.bin --out <dir>` — turns a
+  `.pkg` plus its license into a runnable directory, peeling the pkg, PFS and
+  SELF layers.
+- `v2n-utils download <TITLE_ID> --out <dir>` — resolves the title in the
+  NoPayStation catalog, downloads the package, verifies its SHA-256 and installs
+  `<dir>/<TITLE_ID>/` with the launcher's pipeline.
 
 ## Credits
 

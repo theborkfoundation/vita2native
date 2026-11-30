@@ -6,7 +6,7 @@
 #include <functional>
 #include <string>
 
-namespace launcher
+namespace v2n
 {
 using HttpProgressFn = std::function<void(uint64_t downloaded, uint64_t total)>;
 
@@ -20,4 +20,4 @@ bool http_get_to_file(const std::string &url, const std::filesystem::path &dest_
 
 bool verify_file_sha256(const std::filesystem::path &path, const std::string &expected_hex,
                         std::string &error_out);
-} // namespace launcher
+} // namespace v2n

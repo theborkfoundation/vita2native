@@ -1,4 +1,5 @@
 #include "nopaystation.h"
+#include "http_client.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,7 +9,7 @@
 #include <sstream>
 #include <system_error>
 
-namespace launcher
+namespace v2n
 {
 namespace fs = std::filesystem;
 
@@ -214,9 +215,61 @@ bool save_nps_cache(const fs::path &cache_path, const std::string &tsv_text, std
     return true;
 }
 
-std::vector<size_t> filter_nps_entries(const std::vector<NpsEntry> &entries,
-                                       const std::string &region_filter, const std::string &query)
+bool fetch_catalog(const CatalogFetchOptions &options, std::vector<NpsEntry> &entries_out,
+                   CatalogFetchResult &result, const std::atomic<bool> *cancel)
 {
+    entries_out.clear();
+    result = CatalogFetchResult{};
+
+    if (options.offline) {
+        if (load_nps_cache(options.cache_path, entries_out)) {
+            result.ok = true;
+            result.used_cache = true;
+        } else {
+            result.error = "No cached catalog available.";
+        }
+        return result.ok;
+    }
+
+    if (!options.force_refresh && load_nps_cache(options.cache_path, entries_out)) {
+        result.ok = true;
+        result.used_cache = true;
+        return true;
+    }
+
+    std::string body;
+    std::string err;
+    if (!http_get_to_memory(options.url, body, err, cancel)) {
+        if (load_nps_cache(options.cache_path, entries_out)) {
+            result.ok = true;
+            result.used_cache = true;
+            result.error = "Using cached catalog (" + err + ")";
+        } else {
+            result.error = err.empty() ? "Could not download PSV_GAMES.tsv." : err;
+        }
+        return result.ok;
+    }
+
+    entries_out = parse_nps_tsv(body);
+    if (entries_out.empty()) {
+        if (load_nps_cache(options.cache_path, entries_out)) {
+            result.ok = true;
+            result.used_cache = true;
+            result.error = "Downloaded catalog empty; using cache.";
+        } else {
+            result.error = "No valid PSV games found in PSV_GAMES.tsv.";
+        }
+        return result.ok;
+    }
+
+    std::string cache_err;
+    save_nps_cache(options.cache_path, body, cache_err);
+    result.ok = true;
+    return true;
+}
+
+std::vector<size_t> filter_nps_entries(const std::vector<NpsEntry> &entries,
+                                       const std::string &region_filter, const std::string &query){
     std::vector<size_t> out;
     const bool filter_region = !region_filter.empty() && region_filter != "ALL";
     const auto terms = split_terms(query);
@@ -255,4 +308,4 @@ std::string format_byte_size(uint64_t bytes)
     }
     return buf;
 }
-} // namespace launcher
+} // namespace v2n
