@@ -201,6 +201,33 @@ int main(void)
         return 1;
     }
 
+    /*
+     * Clear takes a mask of the bits that survive, not the bits to drop:
+     * firmware ANDs the pattern with the argument (Vita3K's eventflag_clear and
+     * simple_event_clear agree). Muramasa Rebirth's frame handshake calls
+     * sceKernelClearEventFlag(ef, ~RENDER_BIT) before waiting on RENDER_BIT, so
+     * reading the argument as "bits to clear" leaves that bit set forever and
+     * the title stops submitting frames.
+     */
+    if (sceKernelSetEventFlag(evf, 0x7) != 0) {
+        puts("sync_smoke: set evf 0x7 failed");
+        return 1;
+    }
+    if (sceKernelClearEventFlag(evf, 0x2) != 0) {
+        puts("sync_smoke: clear evf failed");
+        return 1;
+    }
+    if (sceKernelPollEventFlag(evf, 0x2, SCE_EVENT_WAITAND, &out_bits) != 0 ||
+        out_bits != 0x2) {
+        printf("sync_smoke: clear dropped the named bits (out=0x%x)\n", out_bits);
+        return 1;
+    }
+    if (sceKernelPollEventFlag(evf, 0x5, SCE_EVENT_WAITAND, &out_bits) !=
+        (int)SCE_KERNEL_ERROR_EVF_COND) {
+        printf("sync_smoke: clear kept the unnamed bits (out=0x%x)\n", out_bits);
+        return 1;
+    }
+
     if (sceKernelDeleteEventFlag(evf) != 0) {
         puts("sync_smoke: delete evf failed");
         return 1;
