@@ -167,6 +167,7 @@ static const Setting g_settings[] = {
     FLAG("VITA2NATIVE_DEBUG_TRACE_THREAD_ID", "log the guest/host thread id mapping"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_THREAD_STACK", "log each thread's stack allocation"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_FILE_IO", "log guest file opens and I/O"),
+    STR("VITA2NATIVE_THREAD_NICE", "map: guest thread priority -> host nice (default: flat)"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_IMPORTS", "log every resolved import call with its call site"),
     FLOAT("VITA2NATIVE_DEBUG_TRACE_IMPORTS_AFTER", "only log import calls after this many seconds"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_FIOS", "log SceFios2 operations"),

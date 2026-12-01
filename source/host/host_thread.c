@@ -603,13 +603,28 @@ static void *host_thread_trampoline(void *arg)
 {
     HostThreadSlot *slot = arg;
 
-    if (slot->priority >= 0) {
-        int nice = -20 + ((slot->priority - 28) * 39) / 31;
-        if (nice < -20)
-            nice = -20;
-        if (nice > 19)
-            nice = 19;
-        setpriority(PRIO_PROCESS, 0, nice);
+    /*
+     * Guest priorities are a fixed 64..191 scale with 160 as the game default;
+     * mapping them onto host nice values puts the default at nice 8 and the
+     * loaders at 19, which starves exactly the threads a title depends on.
+     * Raising priority back needs CAP_SYS_NICE, so the mapping only ever
+     * lowers it. A guest scheduler hands work to a thread when it signals it,
+     * not because the OS favoured it, so keep every guest thread at the
+     * process default and let the host scheduler round-robin them.
+     * VITA2NATIVE_THREAD_NICE=map restores the old mapping for comparison.
+     */
+    {
+        const char *mode = vita2native_env_str("VITA2NATIVE_THREAD_NICE");
+
+        if (slot->priority >= 0 && mode && strcmp(mode, "map") == 0) {
+            int nice = -20 + ((slot->priority - 28) * 39) / 31;
+
+            if (nice < -20)
+                nice = -20;
+            if (nice > 19)
+                nice = 19;
+            setpriority(PRIO_PROCESS, 0, nice);
+        }
     }
 
     pthread_cleanup_push(host_thread_cleanup, slot);
