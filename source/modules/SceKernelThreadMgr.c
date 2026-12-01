@@ -429,6 +429,17 @@ EXPORT(SceThreadmgrCoredumpTime, 0x0C8A38E1, int NORETURN, sceKernelExitThread, 
     threadExit();
 }
 
+/*
+ * Firmware exports the same entry point from two libraries and titles import it
+ * from either. PvZ (PCSE00064) imports 0x0C8A38E1 from SceThreadmgr; with only
+ * the SceThreadmgrCoredumpTime alias the import stayed unresolved and the call
+ * returned an error instead of ending the thread.
+ */
+EXPORT(SceThreadmgr, 0x0C8A38E1, int NORETURN, _sceKernelExitThread_threadmgr, int status)
+{
+    sceKernelExitThread(status);
+}
+
 EXPORT(SceThreadmgr, 0x1D17DECF, int NORETURN, sceKernelExitDeleteThread, int status)
 {
     sceKernelExitThread(status);
