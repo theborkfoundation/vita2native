@@ -51,6 +51,19 @@ static uint64_t now_ns(void)
    up as one repeated key, which says what it is waiting for. */
 #define NID_STRCASECMP 0x184C4B07
 
+/* An engine that runs its flow as one thread per job is invisible at the API
+   level: the job bodies make no imports. sceKernelStartThread carries the
+   engine's job object, and that object's vtable slot 2 is the body, so logging
+   both names each task in the order it runs. */
+#define NID_START_THREAD 0xF08DE149
+
+static uint32_t guest_word(uint32_t address)
+{
+    if (address < 0x1000)
+        return 0;
+    return *(const uint32_t *)(uintptr_t)address;
+}
+
 static char g_last_key[128];
 
 static const char *guest_cstr(uint32_t address, char *buffer, size_t size)
@@ -92,6 +105,18 @@ void import_trace_hit(uint32_t nid, uint32_t call_site, const uint32_t *frame)
 
     ti = SceKernelThreadMgr_get_thread_info();
 
+    if (nid == NID_START_THREAD) {
+        uint32_t argp = frame[2];
+        uint32_t object = guest_word(argp);
+        uint32_t vtable = guest_word(object);
+        uint32_t body = guest_word(vtable + 8);
+
+        LOG("import +%.3f thid=0x%x start thread=0x%x object=0x%x vtable=0x%x body=0x%x from 0x%08x",
+            seconds, ti ? (unsigned)ti->uid : 0u, (unsigned)frame[0], (unsigned)object,
+            (unsigned)vtable, (unsigned)body, (unsigned)call_site);
+        return;
+    }
+
     if (nid == NID_STRCASECMP) {
         char key[128];
 
@@ -104,9 +129,9 @@ void import_trace_hit(uint32_t nid, uint32_t call_site, const uint32_t *frame)
         return;
     }
 
-    LOG("import +%.3f thid=0x%x nid=0x%08x from 0x%08x a0=0x%08x a1=0x%08x", seconds,
+    LOG("import +%.3f thid=0x%x nid=0x%08x from 0x%08x a0=0x%08x a1=0x%08x a2=0x%08x", seconds,
         ti ? (unsigned)ti->uid : 0u, (unsigned)nid, (unsigned)call_site,
-        (unsigned)frame[0], (unsigned)frame[1]);
+        (unsigned)frame[0], (unsigned)frame[1], (unsigned)frame[2]);
 }
 
 static uint8_t *thunk_page(void)
