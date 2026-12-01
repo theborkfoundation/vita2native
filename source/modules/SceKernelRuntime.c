@@ -251,11 +251,22 @@ ATOMIC_XOR_FETCH(0x634AF062, sceKernelAtomicXorAndGet8, int8_t)
 
 unsigned int g_time_trace_process;
 
-static uint64_t runtime_now_us(void)
+/* Absolute monotonic microseconds. Used by the system clock, which is a
+   monotonic counter, not a process-relative one. */
+static uint64_t runtime_system_us(void)
+{
+    return host_monotonic_ns() / 1000ull;
+}
+
+/* Process time starts at zero when the process does. Titles use it for load
+   timers and frame deltas; a host-uptime value here overflows their budgets and
+   stalls timed loading screens. */
+static uint64_t runtime_process_us(void)
 {
     static double scale = -1.0;
-    static uint64_t base;
+    static uint64_t epoch;
     uint64_t now;
+    uint64_t delta;
 
     g_time_trace_process++;
 
@@ -265,18 +276,19 @@ static uint64_t runtime_now_us(void)
         scale = (value && value[0]) ? strtod(value, NULL) : 1.0;
         if (scale <= 0.0)
             scale = 1.0;
-        base = host_monotonic_ns() / 1000ull;
+        epoch = host_monotonic_ns() / 1000ull;
     }
 
     now = host_monotonic_ns() / 1000ull;
+    delta = now - epoch;
 
     /* Diagnostic: report a stretched (or compressed) process clock, so a title
        that applies its delta unclamped can be told apart from one that steps a
        fixed 1/60 s per frame. Keep the value continuous. */
     if (scale != 1.0)
-        return base + (uint64_t)((double)(now - base) * scale);
+        return (uint64_t)((double)delta * scale);
 
-    return now;
+    return delta;
 }
 
 EXPORT(SceLibKernel, 0x4C4672BF, int, sceKernelGetProcessTime, SceKernelSysClock *clock)
@@ -284,13 +296,13 @@ EXPORT(SceLibKernel, 0x4C4672BF, int, sceKernelGetProcessTime, SceKernelSysClock
     if (!clock)
         return -1;
 
-    *clock = runtime_now_us();
+    *clock = runtime_process_us();
     return 0;
 }
 
 EXPORT(SceLibKernel, 0xB110C123, SceUInt64, sceKernelGetProcessTimeWide, void)
 {
-    return runtime_now_us();
+    return runtime_process_us();
 }
 
 EXPORT(SceLibKernel, 0x8AF15B5F, int, sceKernelGetSystemTime, SceKernelSysClock *clock)
@@ -298,7 +310,7 @@ EXPORT(SceLibKernel, 0x8AF15B5F, int, sceKernelGetSystemTime, SceKernelSysClock 
     if (!clock)
         return -1;
 
-    *clock = runtime_now_us();
+    *clock = runtime_system_us();
     return 0;
 }
 
@@ -309,7 +321,7 @@ EXPORT(SceThreadmgr, 0xB70EBAE9, int, _sceKernelGetSystemTime, SceKernelSysClock
 
 EXPORT(SceThreadmgr, 0xF4EE4FA9, SceInt64, sceKernelGetSystemTimeWide, void)
 {
-    return (SceInt64)runtime_now_us();
+    return (SceInt64)runtime_system_us();
 }
 
 EXPORT(SceLibKernel, 0xB2700165, int, sceKernelGetRandomNumber, void *output, SceSize size)
