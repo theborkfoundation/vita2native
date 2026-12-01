@@ -51,15 +51,6 @@ bool valid_title_id(const std::string &id)
     return true;
 }
 
-std::string default_cache_path()
-{
-    if (const char *xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
-        return std::string(xdg) + "/v2n-utils/PSV_GAMES.tsv";
-    if (const char *home = std::getenv("HOME"); home && *home)
-        return std::string(home) + "/.cache/v2n-utils/PSV_GAMES.tsv";
-    return "PSV_GAMES.tsv";
-}
-
 std::string json_escape(const std::string &text)
 {
     std::string out;
@@ -239,7 +230,7 @@ int utils::cmd_download(int argc, char **argv)
 
     v2n::CatalogFetchOptions fetch;
     fetch.url = opts.catalog_url;
-    fetch.cache_path = opts.catalog ? opts.catalog : default_cache_path();
+    fetch.cache_path = opts.catalog ? fs::path(opts.catalog) : v2n::default_nps_cache_path();
     fetch.force_refresh = opts.refresh != 0;
     fetch.offline = opts.offline != 0;
 

@@ -26,6 +26,8 @@ int main(int argc, char **argv)
         return utils::cmd_extract(argc - 1, argv + 1);
     if (std::strcmp(command, "download") == 0)
         return utils::cmd_download(argc - 1, argv + 1);
+    if (std::strcmp(command, "search") == 0)
+        return utils::cmd_search(argc - 1, argv + 1);
 
     std::fprintf(stderr, "%s: unknown command '%s'\n\n", utils::program, command);
     usage();

@@ -292,6 +292,15 @@ std::vector<size_t> filter_nps_entries(const std::vector<NpsEntry> &entries,
     return out;
 }
 
+fs::path default_nps_cache_path()
+{
+    if (const char *xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
+        return fs::path(xdg) / "v2n-utils" / "PSV_GAMES.tsv";
+    if (const char *home = std::getenv("HOME"); home && *home)
+        return fs::path(home) / ".cache" / "v2n-utils" / "PSV_GAMES.tsv";
+    return fs::path("PSV_GAMES.tsv");
+}
+
 std::string format_byte_size(uint64_t bytes)
 {
     if (bytes == 0)

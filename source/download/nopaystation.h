@@ -28,6 +28,10 @@ bool load_nps_cache(const std::filesystem::path &cache_path, std::vector<NpsEntr
 bool save_nps_cache(const std::filesystem::path &cache_path, const std::string &tsv_text,
                     std::string &error_out);
 
+// Where the shared catalog cache lives: $XDG_CACHE_HOME/v2n-utils/PSV_GAMES.tsv,
+// otherwise $HOME/.cache/v2n-utils/PSV_GAMES.tsv, otherwise a bare file name.
+std::filesystem::path default_nps_cache_path();
+
 struct CatalogFetchOptions {
     std::string url = nps_games_tsv_url;
     std::filesystem::path cache_path;

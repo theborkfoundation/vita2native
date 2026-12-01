@@ -22,6 +22,7 @@ add_executable(v2n-utils
     src/args.cpp
     src/cmd_extract.cpp
     src/cmd_download.cpp
+    src/cmd_search.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}/../../external/argparse/argparse.c")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../external/argparse/argparse.c"
     PROPERTIES COMPILE_OPTIONS "-w")

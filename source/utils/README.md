@@ -3,7 +3,7 @@
 Host-side Vita2Native utilities. `extract` turns a PlayStation Vita `.pkg` (plus
 its license) into the directory vita2native runs from; `download` fetches a
 title straight from the NoPayStation catalog and runs the same pipeline the
-launcher's Downloader uses.
+launcher's Downloader uses; `search` queries that catalog without downloading.
 
 ```sh
 cmake -S source/utils --preset macos   # or --preset linux
@@ -11,6 +11,7 @@ cmake --build build/utils-macos
 
 build/utils-macos/v2n-utils extract --pkg game.pkg --work-bin work.bin --out ~/apps
 build/utils-macos/v2n-utils download PCSA00003 --out ~/apps
+build/utils-macos/v2n-utils search muramasa
 ```
 
 The artifact is `build/utils-macos/v2n-utils` (or `build/utils-linux/`). Needs
@@ -48,6 +49,52 @@ cannot tell which files are PFS-managed before decryption.
 
 `--list` needs no license and prints the title, title id, content type and the
 table of contents.
+
+## search
+
+```
+v2n-utils search [<term>...] [options]
+
+  --region <REGION>   US, EU, JP, ASIA or ALL (default ALL)
+  --title-id <ID>     only this exact title ID
+  --out <dir>         mark titles already installed under <dir>
+  --sort <key>        name (default), size, or id
+  --limit <n>         show at most n matches (default 50; 0 = no limit)
+  --catalog <file>    catalog cache (same default as download)
+  --catalog-url <url> override the catalog URL
+  --refresh           re-download the catalog instead of using the cache
+  --offline           never fetch; fail if no cache exists
+  --json              machine-readable results on stdout
+  -q, --quiet         suppress the summary and warnings
+```
+
+Read-only: it never downloads, decrypts or installs, and it uses the same
+catalog cache as `download`, so the two always agree. Terms are matched
+case-insensitively against the title name and the title ID, and every term must
+match, so `search muramasa rebirth` narrows and `search --title-id PCSE00240` is
+an exact lookup. An unknown `--region` is a usage error listing the regions the
+catalog actually has, rather than an empty result.
+
+```
+$ v2n-utils search muramasa
+TITLE ID   REGION  SIZE      NAME
+PCSB00404  EU      449.8 MB  Muramasa Rebirth
+PCSE00240  US      449.9 MB  Muramasa Rebirth
+2 matches for "muramasa" of 3495 catalog entries.
+
+$ v2n-utils search --out ~/apps --region US muramasa
+TITLE ID   REGION  SIZE      NAME               INSTALLED
+PCSE00240  US      449.9 MB  Muramasa Rebirth   yes
+
+$ v2n-utils search --json muramasa 2>/dev/null | jq -r '.results[].titleId'
+```
+
+The table (and its summary) goes to stdout, so a redirect keeps the
+"Showing 2 of 10 matches" line; catalog warnings go to stderr. `--json` prints
+one object with `query`, `catalog`, `matches`, `shown` and `results`, where each
+result carries `titleId`, `region`, `name`, `bytes`, `sha256`
+(`ok`/`unavailable`) and, only with `--out`, `installed`. Exit codes: `0`
+matches found, `1` failure, `2` usage, `5` no matches, `130` interrupted.
 
 ## download
 
