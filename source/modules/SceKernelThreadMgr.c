@@ -2367,6 +2367,44 @@ EXPORT_FUNC(SceKernelForMono, 0x92A0964D, sceKernelSetThreadContextForMono);
 EXPORT_FUNC(SceKernelForMono, 0x38839DA2, sceKernelSuspendThreadForMono);
 EXPORT_FUNC(SceKernelForMono, 0x9A6D085B, sceKernelResumeThreadForMono);
 
+/*
+ * Mono's exception thread. The runtime starts a thread that waits here for the
+ * kernel to report a CPU exception, turns it into a managed exception and loops,
+ * so the call blocks for the life of the process. Nothing in this emulator
+ * raises one, and answering with the unresolved-import error is fatal: Bit
+ * Dungeon Plus logs "sceKernelWaitExceptionForMono returned 0x8002d00b"
+ * (SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID), then "exception from thread 0x0",
+ * then Mono asserts with "condition `jit_tls' not met" and the title exits.
+ */
+static void wait_for_mono_exception(void)
+{
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+
+    pthread_mutex_lock(&mutex);
+    for (;;)
+        pthread_cond_wait(&cond, &mutex);
+}
+
+EXPORT(SceLibKernel, 0x1BECC64C, int, sceKernelWaitExceptionForMono, void *arg)
+{
+    (void)arg;
+    wait_for_mono_exception();
+    return 0;
+}
+
+/* The callback form parks the thread as well on firmware; no title has needed
+   it yet, so return success rather than take a thread away from a title that
+   only registers the interest. */
+EXPORT(SceLibKernel, 0xE513151F, int, sceKernelWaitExceptionCBForMono, void *arg)
+{
+    (void)arg;
+    return 0;
+}
+
+EXPORT_FUNC(SceKernelForMono, 0x1BECC64C, sceKernelWaitExceptionForMono);
+EXPORT_FUNC(SceKernelForMono, 0xE513151F, sceKernelWaitExceptionCBForMono);
+
 /* ------------------------------------------------ performance counters */
 
 EXPORT(SceThreadmgr, 0x6B9711AC, int, _sceKernelPMonThreadGetCounter, SceUID thid, int counter,
