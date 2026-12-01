@@ -125,11 +125,25 @@ static void ime_update_done(void)
         g_ime_done = true;
 }
 
-/* The system prepares trophy data while this dialog is up. */
+/* The system prepares trophy data while this dialog is up. The caller spins on
+   GetStatus with no delay, so any artificial delay here is a busy-wait on the
+   guest's own thread: keep it to a couple of frames rather than an eyeblink,
+   and let VITA2NATIVE_TROPHY_DIALOG_MS override it for comparisons. */
+static uint64_t trophy_dialog_delay_ns(void)
+{
+    static long ms = -1;
+
+    if (ms < 0)
+        ms = vita2native_env_int("VITA2NATIVE_TROPHY_DIALOG_MS", 200);
+    if (ms <= 0)
+        return 0;
+    return (uint64_t)ms * 1000000ull;
+}
+
 static void trophy_update_done(void)
 {
     if (g_trophy_dialog_active && !g_trophy_dialog_done &&
-        host_monotonic_ns() - g_trophy_start_ns >= 200000000ull) {
+        host_monotonic_ns() - g_trophy_start_ns >= trophy_dialog_delay_ns()) {
         g_trophy_dialog_done = true;
         g_trophy_dialog_result = SCE_COMMON_DIALOG_RESULT_OK;
     }
