@@ -100,6 +100,25 @@ static int sleep_entry(SceSize args, void *argp)
     return 0;
 }
 
+/* The VM hooks really stop a thread, so the test thread must not hold a lock
+   the test itself needs: it spins in guest code instead. */
+static volatile int g_vm_stop;
+static atomic_int g_vm_spins;
+
+static int vm_spin_entry(SceSize args, void *argp)
+{
+    (void)args;
+    (void)argp;
+
+    while (!g_vm_stop) {
+        atomic_fetch_add(&g_vm_spins, 1);
+        if ((atomic_load(&g_vm_spins) & 0xff) == 0)
+            sceKernelDelayThread(100);
+    }
+
+    return 0;
+}
+
 int sceKernelWaitThreadEnd(SceUID thid, int *stat, SceUInt *timeout);
 int sceKernelWaitThreadEnd_089(SceUID thid, int *stat, SceUInt *timeout);
 int sceKernelDeleteThread(SceUID thid);
@@ -261,9 +280,12 @@ int main(void)
     REQUIRE(sceKernelDeleteThread(thid) == 0, "could not delete the VFP thread");
 
     /* --- priority, VM hooks, suspend/resume ---------------------------- */
-    thid = sceKernelCreateThread("vm", sleep_entry, 100, 64 * 1024, 0, 0, NULL);
+    g_vm_stop = 0;
+    atomic_init(&g_vm_spins, 0);
+    thid = sceKernelCreateThread("vm", vm_spin_entry, 100, 64 * 1024, 0, 0, NULL);
     REQUIRE(thid > 0, "could not create the VM thread");
     REQUIRE(sceKernelStartThread(thid, 0, NULL) == 0, "could not start the VM thread");
+    sceKernelDelayThread(20 * 1000);
 
     ret = sceKernelChangeThreadPriority2(thid, 120);
     REQUIRE(ret == 100, "ChangeThreadPriority2 did not return the previous priority");
@@ -276,17 +298,34 @@ int main(void)
     memset(&vfp, 0, sizeof(vfp));
     cpu.size = sizeof(cpu);
     vfp.size = sizeof(vfp);
+    /*
+     * A running thread's registers are captured, not zeroed: a managed runtime
+     * scans them for object references and a zeroed context loses every root
+     * that lives in a register, so its collector frees live objects.
+     */
     REQUIRE(sceKernelGetThreadContextForVM(thid, &cpu, &vfp) == 0, "GetThreadContextForVM failed");
     REQUIRE(cpu.size == sizeof(cpu) && vfp.size == sizeof(vfp),
             "the context sizes were not written");
-    REQUIRE(cpu.reg[0] == 0 && vfp.reg[0] == 0.0f, "the reported context was not zeroed");
+    REQUIRE(cpu.reg[15] != 0, "the captured context has no program counter");
     REQUIRE(sceKernelSetThreadContextForVM(thid, &cpu, &vfp) == 0, "SetThreadContextForVM failed");
     REQUIRE(sceKernelGetThreadContextForVM(0x7fff, &cpu, &vfp) ==
                 SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID,
             "a bogus thread context request was accepted");
 
-    REQUIRE(sceKernelSuspendThreadForVM(thid) == 0, "suspending a thread failed");
-    REQUIRE(sceKernelResumeThreadForVM(thid) == 0, "resuming a thread failed");
+    {
+        int before;
+        int during;
+
+        REQUIRE(sceKernelSuspendThreadForVM(thid) == 0, "suspending a thread failed");
+        before = atomic_load(&g_vm_spins);
+        sceKernelDelayThread(20 * 1000);
+        during = atomic_load(&g_vm_spins);
+        REQUIRE(during == before, "a suspended thread kept running");
+
+        REQUIRE(sceKernelResumeThreadForVM(thid) == 0, "resuming a thread failed");
+        sceKernelDelayThread(20 * 1000);
+        REQUIRE(atomic_load(&g_vm_spins) > during, "a resumed thread did not run");
+    }
     REQUIRE(sceKernelResumeThreadForVM(thid) == SCE_KERNEL_ERROR_NOT_SUSPENDED,
             "resuming a running thread was accepted");
 
@@ -294,6 +333,7 @@ int main(void)
     REQUIRE(counter == 0, "the PMon counter was not zeroed");
     REQUIRE(sceKernelCheckWaitableStatus() == 0, "CheckWaitableStatus failed");
 
+    g_vm_stop = 1;
     REQUIRE(sceKernelWaitThreadEnd(thid, NULL, NULL) == 0, "waiting for the VM thread failed");
     REQUIRE(sceKernelDeleteThread(thid) == 0, "could not delete the VM thread");
 

@@ -648,6 +648,14 @@ static void guest_signal_handler(int signal, siginfo_t *info, void *context)
     char message[320];
     int length;
 
+    /*
+     * A runtime that asked for CPU exceptions (Mono's exception thread) takes
+     * the fault: it parks this thread with its context and later redirects it,
+     * so the handler must return rather than tear the process down.
+     */
+    if (SceKernelThreadMgr_deliver_fault(context))
+        return;
+
     length = snprintf(message, sizeof(message),
                       "vita2native: guest signal %d at pc=0x%08lx lr=0x%08lx sp=0x%08lx "
                       "fault=0x%08lx\n",

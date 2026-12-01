@@ -27,9 +27,16 @@ typedef struct {
     bool signal_pending;
     Mutex signal_lock;
     CondVar signal_cond;
+    /* Register capture and suspension state for the VM (Mono) hooks. */
+    struct VitaVmState *vm;
 } VitaThreadInfo;
 
 int SceKernelThreadMgr_init(void);
+
+/* Called from the guest signal handler: hands a faulting thread's context to a
+   VM runtime that is waiting for one. Returns true when it took the fault, in
+   which case the handler must return (the context may have been redirected). */
+bool SceKernelThreadMgr_deliver_fault(void *ucontext);
 int SceKernelThreadMgr_finish(void);
 
 /* Semaphores, event flags and lightweight mutexes. */

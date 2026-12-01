@@ -14,7 +14,9 @@
 #include <psp2/kernel/threadmgr/msgpipe.h>
 #include <psp2/kernel/threadmgr/mutex.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
+#include <ucontext.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <string.h>
@@ -2224,10 +2226,23 @@ EXPORT(SceThreadmgr, 0x0558B7C1, int, _sceKernelWaitMultipleEventsCB, SceUInt32 
 /* ------------------------------------------------------- VM thread hooks */
 
 /*
- * The VM (Mono) hooks are used to inspect or replace a suspended thread's
- * register context. The host cannot rewrite a running thread's registers, so
- * reads report a zeroed context and writes are accepted but ignored. Both
- * still validate the thread handle and the structure size.
+ * The VM (Mono) thread hooks.
+ *
+ * The runtime suspends threads and reads their registers through these entry
+ * points - Sony's Vita Mono has no POSIX signals to do that itself - and it uses
+ * the captured context to find object references when a collection starts. A
+ * zeroed context loses every root that lives in a register, so the collector
+ * frees objects the title still holds; Bit Dungeon Plus then calls a method on
+ * a null object and MONO faults computing [0 + 0x12c].
+ *
+ * A peer thread is captured by sending it VITA_VM_SIGNAL. The handler stores the
+ * ucontext, optionally parks until the reader resumes it, and applies a patched
+ * context before returning - which is also how Mono's exception redirect takes
+ * effect.
+ *
+ * The handshake is lock-free on purpose: the handler runs on a thread that may
+ * be inside any critical section in the emulator, so it must not take a mutex -
+ * a mutex held by the parked thread would deadlock whoever needs it.
  */
 typedef struct {
     SceSize size;
@@ -2245,28 +2260,357 @@ typedef struct {
     float reg[64];
 } VitaThreadVfpRegisterInfo;
 
+#if defined(SIGRTMIN)
+#define VITA_VM_SIGNAL (SIGRTMIN + 3)
+#else
+#define VITA_VM_SIGNAL SIGUSR2
+#endif
+
+struct VitaVmState {
+    int request; /* 0 none, 1 capture, 2 capture and park */
+    int captured;
+    int parked;
+    int resume;
+    int patched;
+    ucontext_t context;
+};
+
+/* One fault in flight, handed to whichever runtime is waiting for one. */
+static struct {
+    int waiters;
+    int pending;
+    int resumed;
+    int patched;
+    unsigned int uid;
+    ucontext_t context;
+} g_vm_fault;
+
+static bool g_vm_ready;
+
+static void vm_sleep_us(long microseconds)
+{
+    struct timespec ts;
+
+    ts.tv_sec = microseconds / 1000000L;
+    ts.tv_nsec = (microseconds % 1000000L) * 1000L;
+    nanosleep(&ts, NULL);
+}
+
+static struct VitaVmState *vm_state_for(VitaThreadInfo *ti, bool allocate)
+{
+    if (!ti)
+        return NULL;
+
+    if (!ti->vm && allocate) {
+        struct VitaVmState *vm = calloc(1, sizeof(*vm));
+
+        if (vm)
+            ti->vm = vm;
+    }
+
+    return ti->vm;
+}
+
+static void vm_fill_cpu(VitaThreadCpuRegisterInfo *out, const ucontext_t *uc)
+{
+    memset(out, 0, sizeof(*out));
+    out->size = sizeof(*out);
+#if defined(__arm__)
+    out->cpsr = (SceUInt32)uc->uc_mcontext.arm_cpsr;
+    out->reg[0] = (SceUInt32)uc->uc_mcontext.arm_r0;
+    out->reg[1] = (SceUInt32)uc->uc_mcontext.arm_r1;
+    out->reg[2] = (SceUInt32)uc->uc_mcontext.arm_r2;
+    out->reg[3] = (SceUInt32)uc->uc_mcontext.arm_r3;
+    out->reg[4] = (SceUInt32)uc->uc_mcontext.arm_r4;
+    out->reg[5] = (SceUInt32)uc->uc_mcontext.arm_r5;
+    out->reg[6] = (SceUInt32)uc->uc_mcontext.arm_r6;
+    out->reg[7] = (SceUInt32)uc->uc_mcontext.arm_r7;
+    out->reg[8] = (SceUInt32)uc->uc_mcontext.arm_r8;
+    out->reg[9] = (SceUInt32)uc->uc_mcontext.arm_r9;
+    out->reg[10] = (SceUInt32)uc->uc_mcontext.arm_r10;
+    out->reg[11] = (SceUInt32)uc->uc_mcontext.arm_fp;
+    out->reg[12] = (SceUInt32)uc->uc_mcontext.arm_ip;
+    out->reg[13] = (SceUInt32)uc->uc_mcontext.arm_sp;
+    out->reg[14] = (SceUInt32)uc->uc_mcontext.arm_lr;
+    out->reg[15] = (SceUInt32)uc->uc_mcontext.arm_pc;
+#else
+    (void)uc;
+#endif
+}
+
+static void vm_fill_vfp(VitaThreadVfpRegisterInfo *out, const ucontext_t *uc)
+{
+    memset(out, 0, sizeof(*out));
+    out->size = sizeof(*out);
+    /* The FP state is not in this glibc's mcontext and no collector looks for
+       object references there, so the registers stay zeroed. */
+    (void)uc;
+}
+
+static void vm_apply_cpu(ucontext_t *uc, const VitaThreadCpuRegisterInfo *in)
+{
+#if defined(__arm__)
+    uc->uc_mcontext.arm_cpsr = in->cpsr;
+    uc->uc_mcontext.arm_r0 = in->reg[0];
+    uc->uc_mcontext.arm_r1 = in->reg[1];
+    uc->uc_mcontext.arm_r2 = in->reg[2];
+    uc->uc_mcontext.arm_r3 = in->reg[3];
+    uc->uc_mcontext.arm_r4 = in->reg[4];
+    uc->uc_mcontext.arm_r5 = in->reg[5];
+    uc->uc_mcontext.arm_r6 = in->reg[6];
+    uc->uc_mcontext.arm_r7 = in->reg[7];
+    uc->uc_mcontext.arm_r8 = in->reg[8];
+    uc->uc_mcontext.arm_r9 = in->reg[9];
+    uc->uc_mcontext.arm_r10 = in->reg[10];
+    uc->uc_mcontext.arm_fp = in->reg[11];
+    uc->uc_mcontext.arm_ip = in->reg[12];
+    uc->uc_mcontext.arm_sp = in->reg[13];
+    uc->uc_mcontext.arm_lr = in->reg[14];
+    uc->uc_mcontext.arm_pc = in->reg[15];
+#else
+    (void)uc;
+    (void)in;
+#endif
+}
+
+static void vm_capture_handler(int signal, siginfo_t *info, void *context)
+{
+    VitaThreadInfo *ti = SceKernelThreadMgr_get_thread_info();
+    struct VitaVmState *vm;
+    ucontext_t *uc = context;
+    int request;
+
+    (void)signal;
+    (void)info;
+
+    if (!ti || !uc || !(vm = vm_state_for(ti, false)))
+        return;
+
+    request = __atomic_load_n(&vm->request, __ATOMIC_ACQUIRE);
+    if (request == 0)
+        return;
+
+    memcpy(&vm->context, uc, sizeof(*uc));
+    __atomic_store_n(&vm->captured, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->request, 0, __ATOMIC_RELEASE);
+
+    if (request != 2)
+        return;
+
+    __atomic_store_n(&vm->parked, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&vm->resume, __ATOMIC_ACQUIRE))
+        vm_sleep_us(200);
+
+    if (__atomic_load_n(&vm->patched, __ATOMIC_ACQUIRE))
+        memcpy(uc, &vm->context, sizeof(*uc));
+    __atomic_store_n(&vm->parked, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->resume, 0, __ATOMIC_RELEASE);
+}
+
+/* Ask a peer thread for its registers; `park` keeps it stopped until resumed. */
+static bool vm_capture_thread(VitaThreadInfo *ti, bool park, ucontext_t *out)
+{
+    struct VitaVmState *vm;
+    uint64_t deadline;
+
+    if (!ti || ti == SceKernelThreadMgr_get_thread_info() || ti->host_tid <= 0)
+        return false;
+
+    vm = vm_state_for(ti, true);
+    if (!vm)
+        return false;
+
+    __atomic_store_n(&vm->captured, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->parked, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->resume, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->patched, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->request, park ? 2 : 1, __ATOMIC_RELEASE);
+
+    if (syscall(SYS_tgkill, getpid(), ti->host_tid, VITA_VM_SIGNAL) != 0) {
+        __atomic_store_n(&vm->request, 0, __ATOMIC_RELEASE);
+        return false;
+    }
+
+    deadline = host_monotonic_ns() + 500000000ull;
+    while (!__atomic_load_n(&vm->captured, __ATOMIC_ACQUIRE)) {
+        if (host_monotonic_ns() >= deadline) {
+            __atomic_store_n(&vm->request, 0, __ATOMIC_RELEASE);
+            return false;
+        }
+        vm_sleep_us(200);
+    }
+
+    /* A parked capture is only useful once the thread has actually stopped. */
+    if (park) {
+        while (!__atomic_load_n(&vm->parked, __ATOMIC_ACQUIRE)) {
+            if (host_monotonic_ns() >= deadline) {
+                __atomic_store_n(&vm->resume, 1, __ATOMIC_RELEASE);
+                return false;
+            }
+            vm_sleep_us(200);
+        }
+    }
+
+    if (out)
+        memcpy(out, &vm->context, sizeof(*out));
+
+    return true;
+}
+
+static bool vm_resume_thread(VitaThreadInfo *ti)
+{
+    struct VitaVmState *vm = ti ? ti->vm : NULL;
+    uint64_t deadline;
+
+    if (!vm || !__atomic_load_n(&vm->parked, __ATOMIC_ACQUIRE))
+        return false;
+
+    __atomic_store_n(&vm->resume, 1, __ATOMIC_RELEASE);
+    deadline = host_monotonic_ns() + 200000000ull;
+    while (__atomic_load_n(&vm->parked, __ATOMIC_ACQUIRE)) {
+        if (host_monotonic_ns() >= deadline)
+            break;
+        vm_sleep_us(200);
+    }
+
+    return true;
+}
+
+bool SceKernelThreadMgr_deliver_fault(void *context)
+{
+    ucontext_t *uc = context;
+    uint64_t deadline;
+
+    if (!uc || !g_vm_ready)
+        return false;
+    if (__atomic_load_n(&g_vm_fault.waiters, __ATOMIC_ACQUIRE) == 0)
+        return false;
+
+#if defined(__arm__)
+    if (uc->uc_mcontext.arm_pc < 0x81000000ul || uc->uc_mcontext.arm_pc >= 0xc0000000ul)
+        return false;
+#endif
+
+    memcpy(&g_vm_fault.context, uc, sizeof(*uc));
+    __atomic_store_n(&g_vm_fault.uid, current_thread_uid(), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_vm_fault.patched, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_vm_fault.resumed, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_vm_fault.pending, 1, __ATOMIC_RELEASE);
+
+    deadline = host_monotonic_ns() + 5000000000ull;
+    while (!__atomic_load_n(&g_vm_fault.resumed, __ATOMIC_ACQUIRE)) {
+        if (host_monotonic_ns() >= deadline)
+            break;
+        vm_sleep_us(500);
+    }
+
+    if (__atomic_load_n(&g_vm_fault.patched, __ATOMIC_ACQUIRE))
+        memcpy(uc, &g_vm_fault.context, sizeof(*uc));
+    __atomic_store_n(&g_vm_fault.pending, 0, __ATOMIC_RELEASE);
+
+    return true;
+}
+
 static int get_thread_context_for_vm(SceUID thid, VitaThreadCpuRegisterInfo *cpu,
                                      VitaThreadVfpRegisterInfo *vfp)
+{
+    VitaThreadInfo *ti = get_thread_info_or_current(thid);
+    ucontext_t context;
+
+    if (!ti)
+        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
+    if (cpu && cpu->size && cpu->size < sizeof(*cpu))
+        return SCE_KERNEL_ERROR_INVALID_ARGUMENT_SIZE;
+    if (vfp && vfp->size && vfp->size < sizeof(*vfp))
+        return SCE_KERNEL_ERROR_INVALID_ARGUMENT_SIZE;
+
+    memset(&context, 0, sizeof(context));
+
+    /* A thread parked in its fault handler is the one the runtime is asking
+       about, and its context is the fault, not the handler's own frame. */
+    if (__atomic_load_n(&g_vm_fault.pending, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&g_vm_fault.uid, __ATOMIC_ACQUIRE) == ti->uid)
+        memcpy(&context, &g_vm_fault.context, sizeof(context));
+    else
+        vm_capture_thread(ti, false, &context);
+
+    if (cpu)
+        vm_fill_cpu(cpu, &context);
+    if (vfp)
+        vm_fill_vfp(vfp, &context);
+
+    return 0;
+}
+
+static int set_thread_context_for_vm(SceUID thid, const VitaThreadCpuRegisterInfo *cpu,
+                                     const VitaThreadVfpRegisterInfo *vfp)
+{
+    VitaThreadInfo *ti = get_thread_info_or_current(thid);
+    struct VitaVmState *vm;
+
+    (void)vfp;
+
+    if (!ti)
+        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
+    if (!cpu)
+        return 0;
+
+    if (__atomic_load_n(&g_vm_fault.pending, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&g_vm_fault.uid, __ATOMIC_ACQUIRE) == ti->uid) {
+        vm_apply_cpu(&g_vm_fault.context, cpu);
+        __atomic_store_n(&g_vm_fault.patched, 1, __ATOMIC_RELEASE);
+        return 0;
+    }
+
+    vm = ti->vm;
+    if (vm && __atomic_load_n(&vm->parked, __ATOMIC_ACQUIRE)) {
+        vm_apply_cpu(&vm->context, cpu);
+        __atomic_store_n(&vm->patched, 1, __ATOMIC_RELEASE);
+    }
+
+    return 0;
+}
+
+static int suspend_thread_for_vm(SceUID thid)
 {
     VitaThreadInfo *ti = get_thread_info_or_current(thid);
 
     if (!ti)
         return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
 
-    if (cpu) {
-        if (cpu->size && cpu->size < sizeof(*cpu))
-            return SCE_KERNEL_ERROR_INVALID_ARGUMENT_SIZE;
-        memset(cpu, 0, sizeof(*cpu));
-        cpu->size = sizeof(*cpu);
+    if (ti == SceKernelThreadMgr_get_thread_info()) {
+        ti->suspend_count++;
+        return 0;
     }
 
-    if (vfp) {
-        if (vfp->size && vfp->size < sizeof(*vfp))
-            return SCE_KERNEL_ERROR_INVALID_ARGUMENT_SIZE;
-        memset(vfp, 0, sizeof(*vfp));
-        vfp->size = sizeof(*vfp);
+    if (!vm_capture_thread(ti, true, NULL))
+        ti->suspend_count++;
+
+    return 0;
+}
+
+static int resume_thread_for_vm(SceUID thid)
+{
+    VitaThreadInfo *ti = get_thread_info_or_current(thid);
+
+    if (!ti)
+        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
+
+    /* A thread parked in the fault handler is ours to release, and this is how
+       the runtime continues it at the context it patched in. */
+    if (__atomic_load_n(&g_vm_fault.pending, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&g_vm_fault.uid, __ATOMIC_ACQUIRE) == ti->uid) {
+        __atomic_store_n(&g_vm_fault.resumed, 1, __ATOMIC_RELEASE);
+        return 0;
     }
 
+    if (vm_resume_thread(ti))
+        return 0;
+
+    if (ti->suspend_count == 0)
+        return SCE_KERNEL_ERROR_NOT_SUSPENDED;
+
+    ti->suspend_count--;
     return 0;
 }
 
@@ -2282,53 +2626,26 @@ EXPORT(SceLibKernel, 0x22C9595E, int, sceKernelGetThreadContextForVM, SceUID thi
     return get_thread_context_for_vm(thid, cpu, vfp);
 }
 
-static int set_thread_context_for_vm(SceUID thid)
-{
-    if (!get_thread_info_or_current(thid))
-        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
-
-    LOG("sceKernelSetThreadContextForVM: host cannot replace guest registers, ignoring");
-    return 0;
-}
-
 EXPORT(SceThreadmgr, 0xD4785C41, int, _sceKernelSetThreadContextForVM, SceUID thid,
        const VitaThreadCpuRegisterInfo *cpu, const VitaThreadVfpRegisterInfo *vfp)
 {
-    (void)cpu;
-    (void)vfp;
-    return set_thread_context_for_vm(thid);
+    return set_thread_context_for_vm(thid, cpu, vfp);
 }
 
 EXPORT(SceLibKernel, 0x27E6DEDE, int, sceKernelSetThreadContextForVM, SceUID thid,
        const VitaThreadCpuRegisterInfo *cpu, const VitaThreadVfpRegisterInfo *vfp)
 {
-    (void)cpu;
-    (void)vfp;
-    return set_thread_context_for_vm(thid);
+    return set_thread_context_for_vm(thid, cpu, vfp);
 }
 
 EXPORT(SceThreadmgr, 0x1FF5960D, int, sceKernelSuspendThreadForVM, SceUID thid)
 {
-    VitaThreadInfo *ti = get_thread_info_or_current(thid);
-
-    if (!ti)
-        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
-
-    ti->suspend_count++;
-    return 0;
+    return suspend_thread_for_vm(thid);
 }
 
 EXPORT(SceThreadmgr, 0x7EB55DAC, int, sceKernelResumeThreadForVM, SceUID thid)
 {
-    VitaThreadInfo *ti = get_thread_info_or_current(thid);
-
-    if (!ti)
-        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
-    if (ti->suspend_count == 0)
-        return SCE_KERNEL_ERROR_NOT_SUSPENDED;
-
-    ti->suspend_count--;
-    return 0;
+    return resume_thread_for_vm(thid);
 }
 
 /*
@@ -2345,9 +2662,7 @@ EXPORT(SceLibKernel, 0xAD210F16, int, sceKernelGetThreadContextForMono, SceUID t
 EXPORT(SceLibKernel, 0x92A0964D, int, sceKernelSetThreadContextForMono, SceUID thid,
        const VitaThreadCpuRegisterInfo *cpu, const VitaThreadVfpRegisterInfo *vfp)
 {
-    (void)cpu;
-    (void)vfp;
-    return set_thread_context_for_vm(thid);
+    return set_thread_context_for_vm(thid, cpu, vfp);
 }
 
 EXPORT(SceLibKernel, 0x38839DA2, int, sceKernelSuspendThreadForMono, SceUID thid)
@@ -2369,28 +2684,42 @@ EXPORT_FUNC(SceKernelForMono, 0x9A6D085B, sceKernelResumeThreadForMono);
 
 /*
  * Mono's exception thread. The runtime starts a thread that waits here for the
- * kernel to report a CPU exception, turns it into a managed exception and loops,
- * so the call blocks for the life of the process. Nothing in this emulator
- * raises one, and answering with the unresolved-import error is fatal: Bit
- * Dungeon Plus logs "sceKernelWaitExceptionForMono returned 0x8002d00b"
- * (SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID), then "exception from thread 0x0",
- * then Mono asserts with "condition `jit_tls' not met" and the title exits.
+ * kernel to report a CPU exception, turns it into a managed exception and loops.
+ * A fault in guest code is handed over: the faulting thread parks in its signal
+ * handler with its context, this returns the thread's id, and the runtime
+ * redirects it with sceKernelSetThreadContextForMono before
+ * sceKernelResumeThreadForMono lets it continue at its handler.
  */
-static void wait_for_mono_exception(void)
+EXPORT(SceLibKernel, 0x1BECC64C, int, sceKernelWaitExceptionForMono, unsigned int mode,
+       void *out)
 {
-    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-    static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+    unsigned int uid;
 
-    pthread_mutex_lock(&mutex);
-    for (;;)
-        pthread_cond_wait(&cond, &mutex);
-}
+    g_vm_ready = true;
+    {
+        static bool logged;
 
-EXPORT(SceLibKernel, 0x1BECC64C, int, sceKernelWaitExceptionForMono, void *arg)
-{
-    (void)arg;
-    wait_for_mono_exception();
-    return 0;
+        if (!logged) {
+            /* The first argument is a mode (Bit Dungeon Plus passes 0x101) and
+               the second one is where the runtime reads the thread id from:
+               it prints "exception from thread 0x0" and asserts on
+               `jit_tls` when nothing is written there. */
+            LOG("SceKernelThreadMgr: WaitExceptionForMono(mode=0x%x, out=%p)", mode, out);
+            logged = true;
+        }
+    }
+    __atomic_fetch_add(&g_vm_fault.waiters, 1, __ATOMIC_RELEASE);
+
+    while (!__atomic_load_n(&g_vm_fault.pending, __ATOMIC_ACQUIRE))
+        vm_sleep_us(200);
+
+    uid = __atomic_load_n(&g_vm_fault.uid, __ATOMIC_ACQUIRE);
+    LOG("SceKernelThreadMgr: exception for thread 0x%x handed to the runtime", uid);
+
+    if (out && (uintptr_t)out >= 0x1000)
+        *(uint32_t *)out = uid;
+
+    return (int)uid;
 }
 
 /* The callback form parks the thread as well on firmware; no title has needed
@@ -2663,6 +2992,18 @@ int SceKernelThreadMgr_init(void)
     vita_cond_dict_init(g_conds);
     rwlockInit(&g_conds_lock);
     rwlockInit(&g_vita_sync_objects_lock);
+
+    g_vm_ready = true;
+    {
+        struct sigaction capture;
+
+        memset(&capture, 0, sizeof(capture));
+        capture.sa_sigaction = vm_capture_handler;
+        capture.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&capture.sa_mask);
+        /* A signal of its own, so SIGUSR1/SIGUSR2 keep their meanings. */
+        sigaction(VITA_VM_SIGNAL, &capture, NULL);
+    }
 
     return 0;
 }
