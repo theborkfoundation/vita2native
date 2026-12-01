@@ -357,8 +357,18 @@ int info_shot_scroll = 0;
 int last_settings_game = -1;
 int last_settings_revision = -1;
 int last_settings_focus = -1;
-float info_icon_x = 25.0f;
-float info_icon_y = 70.0f;
+/*
+ * Boxart slot on the game info page: the icon is PS Vita's 128x128, so it is
+ * drawn at that size rather than squeezed into a smaller card, top-aligned
+ * with the badges row. Its bottom edge is where the PLAY/GAME SETTINGS row
+ * starts, which is why those buttons sit at y=198.
+ */
+constexpr float info_icon_slot_x = 25.0f;
+constexpr float info_icon_slot_y = 70.0f;
+constexpr float info_icon_slot_w = 128.0f;
+constexpr float info_icon_slot_h = 128.0f;
+float info_icon_x = info_icon_slot_x;
+float info_icon_y = info_icon_slot_y;
 std::string last_toast_text;
 ToastKind last_toast_kind = ToastKind::Info;
 std::string last_footer_select;
@@ -1077,18 +1087,19 @@ void create_ui_tree()
     init_clean_obj(ui_objs.info_layer, 0, 0, 640, 438);
 
     ui_objs.info_icon_card =
-        make_gradient(ui_objs.info_layer, 25, 70, 120, 152, rgb(32, 54, 68), 255, rgb(14, 26, 36),
-                      255);
+        make_gradient(ui_objs.info_layer, info_icon_slot_x, info_icon_slot_y, info_icon_slot_w,
+                      info_icon_slot_h, rgb(32, 54, 68), 255, rgb(14, 26, 36), 255);
     lv_obj_set_style_radius(ui_objs.info_icon_card, sc(6), 0);
     lv_obj_set_style_clip_corner(ui_objs.info_icon_card, true, 0);
     ui_objs.info_icon_img = lv_image_create(ui_objs.info_icon_card);
-    init_clean_obj(ui_objs.info_icon_img, 0, 0, 120, 152);
+    init_clean_obj(ui_objs.info_icon_img, 0, 0, info_icon_slot_w, info_icon_slot_h);
     ui_objs.info_icon_fallback =
         make_label(ui_objs.info_icon_card, 0, 0, "", fonts.bold_20, rgb(159, 190, 201));
     lv_obj_set_style_text_opa(ui_objs.info_icon_fallback, 140, 0);
     lv_obj_align(ui_objs.info_icon_fallback, LV_ALIGN_CENTER, 0, 0);
     ui_objs.info_icon_border =
-        make_box(ui_objs.info_icon_card, 0, 0, 120, 152, rgb(0, 0, 0), LV_OPA_TRANSP, 6);
+        make_box(ui_objs.info_icon_card, 0, 0, info_icon_slot_w, info_icon_slot_h,
+                 rgb(0, 0, 0), LV_OPA_TRANSP, 6);
     lv_obj_set_style_border_color(ui_objs.info_icon_border, rgb(255, 255, 255), 0);
     lv_obj_set_style_border_opa(ui_objs.info_icon_border, 70, 0);
     lv_obj_set_style_border_width(ui_objs.info_icon_border, sc_border(1), 0);
@@ -1118,7 +1129,7 @@ void create_ui_tree()
     lv_label_set_long_mode(ui_objs.info_desc, LV_LABEL_LONG_MODE_DOTS);
 
     ui_objs.info_play_btn =
-        make_box(ui_objs.info_layer, 162, 186, 178, 38, rgb(225, 237, 239), 255, 5);
+        make_box(ui_objs.info_layer, 162, 198, 178, 36, rgb(225, 237, 239), 255, 5);
     lv_obj_set_style_border_color(ui_objs.info_play_btn, rgb(248, 252, 255), 0);
     lv_obj_set_style_border_opa(ui_objs.info_play_btn, 0, 0);
     lv_obj_set_style_border_width(ui_objs.info_play_btn, sc_border(1), 0);
@@ -1126,7 +1137,7 @@ void create_ui_tree()
         make_centered_label(ui_objs.info_play_btn, "PLAY", fonts.bold_16, rgb(14, 28, 35));
 
     ui_objs.info_settings_btn =
-        make_box(ui_objs.info_layer, 352, 186, 196, 38, rgb(40, 62, 74), 255, 5);
+        make_box(ui_objs.info_layer, 352, 198, 196, 36, rgb(40, 62, 74), 255, 5);
     lv_obj_set_style_border_color(ui_objs.info_settings_btn, rgb(140, 173, 184), 0);
     lv_obj_set_style_border_opa(ui_objs.info_settings_btn, 90, 0);
     lv_obj_set_style_border_width(ui_objs.info_settings_btn, sc_border(1), 0);
@@ -1863,15 +1874,17 @@ void sync_game_info(const State &a, Uint32 now)
     if (rebuilt) {
         const fs::path icon_path = game_info_icon(game);
         int iw = 0, ih = 0;
-        int disp_w = 120, disp_h = 152;
+        int disp_w = static_cast<int>(info_icon_slot_w);
+        int disp_h = static_cast<int>(info_icon_slot_h);
         if (probe_image_size(icon_path, iw, ih)) {
-            const float scale = std::min(120.0f / static_cast<float>(iw),
-                                         152.0f / static_cast<float>(ih));
+            const float scale = std::min(info_icon_slot_w / static_cast<float>(iw),
+                                         info_icon_slot_h / static_cast<float>(ih));
             disp_w = std::max(1, static_cast<int>(std::lround(iw * scale)));
             disp_h = std::max(1, static_cast<int>(std::lround(ih * scale)));
         }
-        info_icon_x = 25.0f + (120.0f - static_cast<float>(disp_w)) * 0.5f;
-        info_icon_y = 70.0f + (152.0f - static_cast<float>(disp_h)) * 0.5f;
+        info_icon_x = info_icon_slot_x +
+                      (info_icon_slot_w - static_cast<float>(disp_w)) * 0.5f;
+        info_icon_y = info_icon_slot_y;
         lv_obj_set_size(ui_objs.info_icon_card, sc(disp_w), sc(disp_h));
         lv_obj_set_size(ui_objs.info_icon_img, sc(disp_w), sc(disp_h));
         lv_obj_set_size(ui_objs.info_icon_border, sc(disp_w), sc(disp_h));
