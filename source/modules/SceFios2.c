@@ -1235,6 +1235,66 @@ EXPORT(SceFios2User, 0x61C4AAC4, int, sceFiosOverlayResolveWithRangeSync02, uint
     return 0;
 }
 
+/*
+ * SceFios2Kernel: the entry points libfios2.suprx itself imports. Its worker
+ * threads ask for a scheduler and resolve paths through the kernel overlay
+ * table, and the resolve is in the submission path: with these unresolved the
+ * thread got an error back for its scheduler and parked without ever picking up
+ * the queued operation.
+ */
+EXPORT(SceFios2Kernel, 0x3E9172EA, int, _sceFiosKernelOverlayThreadSetDisabled, int disabled,
+       int unused)
+{
+    (void)disabled;
+    (void)unused;
+
+    return 0;
+}
+
+EXPORT(SceFios2Kernel, 0xB02E0B26, int, _sceFiosKernelOverlayGetRecommendedScheduler,
+       uint32_t thread_id, const void *param, int order)
+{
+    (void)thread_id;
+    (void)param;
+    (void)order;
+
+    return 0;
+}
+
+/* The range-sync option block, as libfios2 lays it out on its stack. */
+typedef struct {
+    char *out_path;
+    uint32_t max_path;
+    uint8_t lo_order;
+    uint8_t hi_order;
+    uint8_t reserved1;
+    uint8_t reserved2;
+    uint32_t reserved[6];
+} FiosKernelOverlayRange;
+
+/*
+ * FIOS resolves every path it opens through this, including the one that leads
+ * to the title's own data, and it reads the answer out of `opt` - returning
+ * success without filling the buffer leaves it with an empty path, and the
+ * operation then completes against nothing.
+ */
+EXPORT(SceFios2Kernel, 0x8CCA471A, int, _sceFiosKernelOverlayResolveWithRangeSync,
+       uint32_t resolve_flag, uint32_t process_id, const char *in_path, FiosKernelOverlayRange *opt)
+{
+    (void)resolve_flag;
+    (void)process_id;
+
+    if (!in_path || !opt || !opt->out_path || opt->max_path == 0)
+        return SCE_FIOS_ERROR_BAD_ARGUMENT;
+
+    overlay_resolve_path(in_path, opt->out_path, opt->max_path, opt->lo_order, opt->hi_order);
+
+    if (trace_fios() && g_overlay_trace_count++ < 64)
+        LOG("SceFios2Kernel: resolve '%s' -> '%s'", in_path, opt->out_path);
+
+    return 0;
+}
+
 EXPORT(SceFios2User, 0x23B8DB1D, int, sceFiosOverlayThreadIsDisabled02)
 {
     return 0;
@@ -1247,6 +1307,7 @@ EXPORT(SceFios2User, 0x70321220, int, sceFiosOverlayThreadSetDisabled02)
 
 DECLARE_LIBRARY(SceFios2User, SCE_FIOS2USER_LIBRARY_NID);
 DECLARE_LIBRARY(SceFios2, SCE_FIOS2_LIBRARY_NID);
+DECLARE_LIBRARY(SceFios2Kernel, 0x8757B742);
 
 int SceFios2_init(void)
 {
