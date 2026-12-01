@@ -38,6 +38,101 @@
 
 static bool g_apputil_initialized;
 
+/*
+ * The application version the system reports in SceAppUtilBootParam comes from
+ * the title's param.sfo APP_VER ("MM.mm"). Titles compare it against the
+ * version they wrote into savedata, so reporting zero is wrong: a fresh save
+ * then looks older/newer than the application.
+ */
+static unsigned int sfo_app_version(void)
+{
+    static unsigned int cached;
+    static int resolved;
+    char host_path[PATH_MAX];
+    uint8_t header[20];
+    uint8_t entries[16 * 64];
+    uint8_t keys[1024];
+    FILE *file;
+    unsigned int key_table, data_table, count, i;
+
+    if (resolved)
+        return cached;
+    resolved = 1;
+
+    if (host_fs_resolve_path("app0:sce_sys/param.sfo", host_path, sizeof(host_path)) != 0)
+        return 0;
+
+    file = fopen(host_path, "rb");
+    if (!file)
+        return 0;
+
+    if (fread(header, 1, sizeof(header), file) != sizeof(header) || header[1] != 'P' ||
+        header[2] != 'S' || header[3] != 'F') {
+        fclose(file);
+        return 0;
+    }
+
+    key_table = header[8] | (header[9] << 8) | (header[10] << 16) | ((unsigned)header[11] << 24);
+    data_table = header[12] | (header[13] << 8) | (header[14] << 16) | ((unsigned)header[15] << 24);
+    count = header[16] | (header[17] << 8) | (header[18] << 16) | ((unsigned)header[19] << 24);
+    count = count > 64 ? 64 : count;
+
+    {
+        /* The key table ends where the data table starts, and a small sfo can
+           end right after it: read exactly that span, not a fixed buffer. */
+        unsigned int key_bytes = data_table > key_table ? data_table - key_table : 0;
+
+        if (key_bytes > sizeof(keys))
+            key_bytes = sizeof(keys);
+        if (fread(entries, 1, 16 * count, file) != 16 * count || !key_bytes ||
+            fseek(file, (long)key_table, SEEK_SET) != 0 ||
+            fread(keys, 1, key_bytes, file) != key_bytes) {
+            fclose(file);
+            return 0;
+        }
+        keys[key_bytes - 1] = '\0';
+    }
+
+    for (i = 0; i < count; i++) {
+        const uint8_t *entry = entries + 16 * i;
+        unsigned int key_offset = entry[0] | (entry[1] << 8);
+        unsigned int length = entry[4] | (entry[5] << 8) | (entry[6] << 16) |
+                              ((unsigned)entry[7] << 24);
+        unsigned int value_offset = entry[12] | (entry[13] << 8) | (entry[14] << 16) |
+                                    ((unsigned)entry[15] << 24);
+        char value[16];
+        unsigned int major = 0, minor = 0, seen = 0;
+
+        if (key_offset >= sizeof(keys) ||
+            strcmp((const char *)keys + key_offset, "APP_VER") != 0)
+            continue;
+        if (length >= sizeof(value))
+            length = sizeof(value) - 1;
+        if (fseek(file, (long)(data_table + value_offset), SEEK_SET) != 0)
+            break;
+        if (fread(value, 1, length, file) != length)
+            break;
+        value[length] = '\0';
+
+        for (unsigned int c = 0; value[c] && c < length; c++) {
+            if (value[c] >= '0' && value[c] <= '9') {
+                if (!seen)
+                    major = major * 10 + (unsigned)(value[c] - '0');
+                else
+                    minor = minor * 10 + (unsigned)(value[c] - '0');
+            } else if (value[c] == '.') {
+                seen = 1;
+            }
+        }
+
+        cached = ((major & 0xff) << 8) | (minor & 0xff);
+        break;
+    }
+
+    fclose(file);
+    return cached;
+}
+
 static int save_debug(void)
 {
     static int enabled = -1;
@@ -159,6 +254,10 @@ EXPORT(SceAppUtil, 0xDAFFE671, int, sceAppUtilInit, SceAppUtilInitParam *init_pa
         return SCE_APPUTIL_ERROR_PARAMETER;
 
     g_apputil_initialized = true;
+
+    /* attr and appVersion are outputs the system fills in. */
+    boot_param->attr = 0;
+    boot_param->appVersion = sfo_app_version();
     LOG("SceAppUtil: initialised (app version 0x%x)", boot_param->appVersion);
 
     return 0;
