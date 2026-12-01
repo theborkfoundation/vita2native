@@ -32,18 +32,31 @@ static _Atomic SceUID g_last_uid = 1;
 
 static _Atomic uintptr_t g_memblock_hint = VITA_MEMBLOCK_BASE;
 
+/*
+ * Blocks are packed, not padded: the next block starts where this one ends,
+ * rounded up to the next block's alignment. Firmware's kernel hands out
+ * consecutive blocks back to back like that, and engines depend on it - they
+ * allocate a pool in equal-sized chunks and carve objects that span the chunk
+ * boundaries, so a gap turns a 4 MB texture into an unmapped read (Muramasa
+ * Rebirth allocates two 3 MB CDRAM blocks and puts a 1024x1024 RGBA texture in
+ * the first, which needs all 4 MB).
+ */
 static void *alloc_vita_range(size_t size, size_t alignment)
 {
     size_t page = (size_t)sysconf(_SC_PAGESIZE);
     size_t length = (size + page - 1) & ~(page - 1);
     int wrapped = 0;
+    uintptr_t cursor;
 
     if (page == 0)
         page = 4096;
+    if (alignment < page)
+        alignment = page;
+
+    cursor = atomic_load(&g_memblock_hint);
 
     for (int attempt = 0; attempt < 64; attempt++) {
-        uintptr_t hint = (atomic_fetch_add(&g_memblock_hint, length + alignment) + alignment - 1) &
-                         ~(uintptr_t)(alignment - 1);
+        uintptr_t hint = (cursor + alignment - 1) & ~(uintptr_t)(alignment - 1);
         void *mapped;
 
         /*
@@ -56,9 +69,15 @@ static void *alloc_vita_range(size_t size, size_t alignment)
         if (hint < VITA_MEMBLOCK_BASE || hint + length > VITA_MEMBLOCK_LIMIT) {
             if (wrapped++)
                 return NULL;
-            atomic_store(&g_memblock_hint, VITA_MEMBLOCK_BASE + length + alignment);
+            atomic_store(&g_memblock_hint, VITA_MEMBLOCK_BASE);
+            cursor = VITA_MEMBLOCK_BASE;
             continue;
         }
+
+        /* Reserve the range before mapping, so two threads allocating at the
+           same time cannot be handed the same addresses. */
+        if (!atomic_compare_exchange_weak(&g_memblock_hint, &cursor, hint + length))
+            continue; /* cursor was refreshed with the current hint */
 
         mapped = mmap((void *)hint, length, PROT_READ | PROT_WRITE,
                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -66,6 +85,7 @@ static void *alloc_vita_range(size_t size, size_t alignment)
             return mapped;
         if (mapped != MAP_FAILED)
             munmap(mapped, length);
+        cursor = hint + length;
     }
 
     return NULL;
