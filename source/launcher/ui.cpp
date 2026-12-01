@@ -367,6 +367,20 @@ constexpr float info_icon_slot_x = 25.0f;
 constexpr float info_icon_slot_y = 70.0f;
 constexpr float info_icon_slot_w = 128.0f;
 constexpr float info_icon_slot_h = 128.0f;
+/*
+ * The right column stacks its parts: badges, description, then the action row.
+ * The description keeps its own height (up to four lines) and the buttons
+ * follow it, so the row never floats away from the text it belongs to, and
+ * both buttons span the column instead of stopping short of its right edge.
+ */
+constexpr float info_desc_x = 162.0f;
+constexpr float info_desc_y = 104.0f;
+constexpr float info_desc_w = 453.0f;
+constexpr float info_desc_max_h = 76.0f;
+constexpr float info_btn_gap = 12.0f;
+constexpr float info_btn_gap_x = 13.0f;
+constexpr float info_btn_h = 36.0f;
+constexpr float info_btn_w = (info_desc_w - info_btn_gap_x) * 0.5f;
 float info_icon_x = info_icon_slot_x;
 float info_icon_y = info_icon_slot_y;
 std::string last_toast_text;
@@ -1123,13 +1137,14 @@ void create_ui_tree()
     make_badge(ui_objs.info_badge_rating, ui_objs.info_badge_rating_label, rgb(255, 255, 255), 18,
                rgb(245, 215, 130));
 
-    ui_objs.info_desc =
-        make_label(ui_objs.info_layer, 162, 104, "", fonts.reg_16, rgb(184, 203, 211), 453);
-    lv_obj_set_height(ui_objs.info_desc, sc(76));
+    ui_objs.info_desc = make_label(ui_objs.info_layer, info_desc_x, info_desc_y, "",
+                                   fonts.reg_16, rgb(184, 203, 211), info_desc_w);
+    lv_obj_set_height(ui_objs.info_desc, sc(info_desc_max_h));
     lv_label_set_long_mode(ui_objs.info_desc, LV_LABEL_LONG_MODE_DOTS);
 
     ui_objs.info_play_btn =
-        make_box(ui_objs.info_layer, 162, 198, 178, 36, rgb(225, 237, 239), 255, 5);
+        make_box(ui_objs.info_layer, info_desc_x, 186, info_btn_w, info_btn_h,
+                 rgb(225, 237, 239), 255, 5);
     lv_obj_set_style_border_color(ui_objs.info_play_btn, rgb(248, 252, 255), 0);
     lv_obj_set_style_border_opa(ui_objs.info_play_btn, 0, 0);
     lv_obj_set_style_border_width(ui_objs.info_play_btn, sc_border(1), 0);
@@ -1137,7 +1152,8 @@ void create_ui_tree()
         make_centered_label(ui_objs.info_play_btn, "PLAY", fonts.bold_16, rgb(14, 28, 35));
 
     ui_objs.info_settings_btn =
-        make_box(ui_objs.info_layer, 352, 198, 196, 36, rgb(40, 62, 74), 255, 5);
+        make_box(ui_objs.info_layer, info_desc_x + info_btn_w + info_btn_gap_x, 186, info_btn_w,
+                 info_btn_h, rgb(40, 62, 74), 255, 5);
     lv_obj_set_style_border_color(ui_objs.info_settings_btn, rgb(140, 173, 184), 0);
     lv_obj_set_style_border_opa(ui_objs.info_settings_btn, 90, 0);
     lv_obj_set_style_border_width(ui_objs.info_settings_btn, sc_border(1), 0);
@@ -1910,9 +1926,24 @@ void sync_game_info(const State &a, Uint32 now)
         if (!game.rating.empty())
             lv_label_set_text(ui_objs.info_badge_rating_label, game.rating.c_str());
 
-        lv_label_set_text(ui_objs.info_desc,
-                          game.description.empty() ? "No description available."
-                                                   : game.description.c_str());
+        const char *description = game.description.empty() ? "No description available."
+                                                           : game.description.c_str();
+        lv_label_set_text(ui_objs.info_desc, description);
+        {
+            /* Measured rather than left to the layout pass: the row below needs
+               the height now, and a short description should not leave the
+               buttons floating under an empty box. */
+            lv_point_t text_size;
+            lv_text_get_size(&text_size, description, fonts.reg_16, 0, 0, sc(info_desc_w),
+                             LV_TEXT_FLAG_NONE);
+            int32_t height = std::clamp<int32_t>(text_size.y, 0, sc(info_desc_max_h));
+            const int32_t button_y = sc(info_desc_y) + height + sc(info_btn_gap);
+
+            lv_obj_set_height(ui_objs.info_desc, height);
+            lv_obj_set_pos(ui_objs.info_play_btn, sc(info_desc_x), button_y);
+            lv_obj_set_pos(ui_objs.info_settings_btn,
+                           sc(info_desc_x + info_btn_w + info_btn_gap_x), button_y);
+        }
 
         ui_objs.info_shots.clear();
         lv_obj_clean(ui_objs.info_shot_strip);
