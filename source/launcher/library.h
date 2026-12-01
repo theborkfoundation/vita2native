@@ -9,9 +9,10 @@ namespace launcher
 struct GameSettings {
     bool auto_frame_skip = false;
     bool auto_render_scale = false;
-    /* Multisampling is on unless a title turns it off: it is what the hardware
-       does, and only fill-rate bound scenes on a small GPU want it gone. */
-    bool msaa = true;
+    /* Off by default, like the other switches: multisampling is what the
+       hardware does, and only fill-rate bound scenes on a small GPU want it
+       gone. */
+    bool disable_msaa = false;
 
     /* The settings screen edits these by index, and the rows, the saved keys
        and the launch flags have to stay in the same order. */

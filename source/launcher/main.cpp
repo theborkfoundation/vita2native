@@ -297,9 +297,7 @@ int main(int, char **)
                 setenv("VITA2NATIVE_VIDEO_FRAME_SKIP", "auto", 1);
             if (launch->settings.auto_render_scale)
                 setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
-            /* The loader takes the absence of multisampling as a switch, so the
-               on state needs no variable at all. */
-            if (!launch->settings.msaa)
+            if (launch->settings.disable_msaa)
                 setenv("VITA2NATIVE_GFX_NO_MSAA", "1", 1);
             execve(loader.c_str(), args, environ);
             fprintf(stderr, "Failed to launch %s: %s\n", loader.c_str(), strerror(errno));

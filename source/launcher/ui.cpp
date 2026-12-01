@@ -1173,12 +1173,12 @@ void create_ui_tree()
         static constexpr const char *kTitles[State::game_setting_count] = {
             "Auto frame skip",
             "Auto render scaling",
-            "MSAA",
+            "Disable MSAA",
         };
         static constexpr const char *kSubtitles[State::game_setting_count] = {
             "Skip rendering frames when below 60 Hz to keep game speed",
             "Render scenes at display resolution before upscaling",
-            "Hardware multisampling; turn off when a scene is fill-rate bound",
+            "Render without multisampling when a scene is fill-rate bound",
         };
         for (int i = 0; i < State::game_setting_count; ++i) {
             auto &row = ui_objs.settings_rows[i];

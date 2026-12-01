@@ -345,9 +345,7 @@ void load_metadata(GameEntry &entry)
             read_bool_setting(root, "auto_frame_skip", "auto_frameskip");
         entry.settings.auto_render_scale =
             read_bool_setting(root, "auto_render_scale", "auto_render_scaling");
-        /* On unless the file says otherwise, so titles imported before the
-           key existed keep the hardware's multisampling. */
-        entry.settings.msaa = read_bool_setting(root, "msaa", nullptr, true);
+        entry.settings.disable_msaa = read_bool_setting(root, "disable_msaa", nullptr);
     } catch (const std::exception &err) {
         fprintf(stderr, "Could not parse %s: %s\n", toml_path.string().c_str(), err.what());
     }
@@ -402,7 +400,7 @@ bool GameSettings::value_at(int index) const
     case 1:
         return auto_render_scale;
     case 2:
-        return msaa;
+        return disable_msaa;
     default:
         return false;
     }
@@ -416,7 +414,7 @@ bool *GameSettings::field_at(int index)
     case 1:
         return &auto_render_scale;
     case 2:
-        return &msaa;
+        return &disable_msaa;
     default:
         return nullptr;
     }
@@ -456,7 +454,7 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     auto &settings = *root["settings"].as_table();
     settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
-    settings.insert_or_assign("msaa", entry.settings.msaa);
+    settings.insert_or_assign("disable_msaa", entry.settings.disable_msaa);
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 
