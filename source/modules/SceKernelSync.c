@@ -744,6 +744,17 @@ EXPORT(SceThreadmgr, 0xEC94DFF7, int, sceKernelSetEventFlag, SceUID uid, unsigne
     return 0;
 }
 
+/*
+ * The argument is a mask of bits to *keep*, not the bits to clear: firmware
+ * does `pattern &= bits` (Vita3K's eventflag_clear and simple_event_clear do
+ * the same, and so does the timer path). Titles rely on the quirk in both
+ * directions: Muramasa Rebirth's frame handshake calls
+ * sceKernelClearEventFlag(render_ef, ~RENDER_BIT) to clear its render bit
+ * before waiting for the next frame, which only works when the argument is a
+ * keep mask. With the inverted reading that bit stayed set forever, the
+ * producer's poll always saw it, and the title skipped every frame: 60 fps,
+ * 57 viewports, no draws, black panel.
+ */
 EXPORT(SceThreadmgr, 0x4CB87CA7, int, sceKernelClearEventFlag, SceUID uid, unsigned int bits)
 {
     VitaEventFlagInfo *evf = event_flag_lookup(uid);
@@ -752,7 +763,7 @@ EXPORT(SceThreadmgr, 0x4CB87CA7, int, sceKernelClearEventFlag, SceUID uid, unsig
         return SCE_KERNEL_ERROR_UNKNOWN_EVF_ID;
 
     pthread_mutex_lock(&evf->mutex);
-    evf->pattern &= ~bits;
+    evf->pattern &= bits;
     if (trace_waits())
         LOG("Evf CLEAR uid=0x%x \"%s\" bits=0x%x pattern=0x%x waiting=%d thid=0x%x ra=%p", uid,
             evf->name, bits, evf->pattern, evf->waiting, trace_thread_uid(),
