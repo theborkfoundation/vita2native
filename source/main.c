@@ -496,6 +496,130 @@ static void dump_guest_bytes(const char *path, unsigned long address, size_t len
     free(buffer);
 }
 
+/*
+ * A signal carries no frame chain, and the interesting frames are guest ones.
+ * Scan the faulting stack for words that point into an executable mapping and
+ * print them, so a crash report names the callers instead of only the faulting
+ * instruction. Bounded and allocation-free: it runs inside the signal handler.
+ */
+#define CRASH_STACK_WORDS 0x300
+#define CRASH_STACK_RANGES 64
+#define CRASH_STACK_SHOWN 24
+
+typedef struct {
+    unsigned long lo;
+    unsigned long hi;
+    bool executable;
+} CrashMapRange;
+
+static int crash_read_ranges(CrashMapRange *ranges, int max)
+{
+    char line[512];
+    FILE *maps = fopen("/proc/self/maps", "r");
+    int count = 0;
+
+    if (!maps)
+        return 0;
+
+    while (count < max && fgets(line, sizeof(line), maps)) {
+        unsigned long lo, hi;
+        char perms[8];
+
+        if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) == 3) {
+            ranges[count].lo = lo;
+            ranges[count].hi = hi;
+            ranges[count].executable = perms[2] == 'x';
+            count++;
+        }
+    }
+
+    fclose(maps);
+    return count;
+}
+
+static bool crash_range_executable(const CrashMapRange *ranges, int count, unsigned long address)
+{
+    for (int i = 0; i < count; i++) {
+        if (address >= ranges[i].lo && address < ranges[i].hi)
+            return ranges[i].executable;
+    }
+
+    return false;
+}
+
+static void crash_dump_code_page(const char *prefix, unsigned long address)
+{
+    unsigned long page = address & ~0xffful;
+    char path[PATH_MAX];
+    uint8_t bytes[0x1000];
+    struct iovec local = { bytes, sizeof(bytes) };
+    struct iovec remote = { (void *)page, sizeof(bytes) };
+    FILE *file;
+    int length;
+
+    if (!prefix || !*prefix || !page || page < 0x1000)
+        return;
+    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != (ssize_t)sizeof(bytes))
+        return;
+
+    length = snprintf(path, sizeof(path), "%s.%08lx.bin", prefix, page);
+    if (length <= 0 || length >= (int)sizeof(path))
+        return;
+    file = fopen(path, "wb");
+    if (!file)
+        return;
+    fwrite(bytes, 1, sizeof(bytes), file);
+    fclose(file);
+}
+
+static void dump_guest_stack(unsigned long sp, const char *code_dump)
+{
+    unsigned long dumped[4];
+    int dumped_count = 0;
+
+    CrashMapRange ranges[CRASH_STACK_RANGES];
+    uint32_t words[CRASH_STACK_WORDS / sizeof(uint32_t)];
+    struct iovec local = { words, sizeof(words) };
+    struct iovec remote = { (void *)sp, sizeof(words) };
+    int range_count = crash_read_ranges(ranges, CRASH_STACK_RANGES);
+    int shown = 0;
+    char message[128];
+
+    if (range_count <= 0 || !sp)
+        return;
+    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) <= 0)
+        return;
+
+    for (size_t i = 0; i < ARRAY_SIZE(words) && shown < CRASH_STACK_SHOWN; i++) {
+        uint32_t value = words[i];
+        unsigned long address = (unsigned long)value & ~1ul;
+        int length;
+
+        if (!value || !crash_range_executable(ranges, range_count, address))
+            continue;
+
+        length = snprintf(message, sizeof(message), "vita2native: stack +0x%03zx -> 0x%08x\n",
+                          i * sizeof(uint32_t), value);
+        if (length > 0)
+            write(STDERR_FILENO, message, (size_t)length);
+        shown++;
+
+        /* The first pages of code the stack points into answer "who called
+           this" for JIT'ed guest code, which cannot be read from the image. */
+        if (code_dump && dumped_count < (int)ARRAY_SIZE(dumped)) {
+            unsigned long page = address & ~0xffful;
+            bool seen = false;
+
+            for (int d = 0; d < dumped_count; d++)
+                seen = seen || dumped[d] == page;
+            if (!seen) {
+                dumped[dumped_count++] = page;
+                crash_dump_code_page(code_dump, address);
+            }
+        }
+    }
+}
+
 static unsigned long mapping_start(unsigned long address)
 {
     char line[512];
@@ -546,6 +670,9 @@ static void guest_signal_handler(int signal, siginfo_t *info, void *context)
                       (unsigned long)uc->uc_mcontext.arm_ip);
     if (length > 0)
         write(STDERR_FILENO, message, (size_t)length);
+
+    dump_guest_stack((unsigned long)uc->uc_mcontext.arm_sp,
+                     vita2native_env_str("VITA2NATIVE_DEBUG_CRASH_CODE_DUMP"));
 
     /* Optional guest-memory dump at crash: offsets are relative to the image. */
     trace_dump_ring();
