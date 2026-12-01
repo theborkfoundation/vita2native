@@ -261,10 +261,18 @@ static uint64_t runtime_system_us(void)
 /* Process time starts at zero when the process does. Titles use it for load
    timers and frame deltas; a host-uptime value here overflows their budgets and
    stalls timed loading screens. */
+/* Anchor the epoch at loader startup, not at the first guest query:
+   firmware's start_tick is set when the process is created. */
+static uint64_t g_process_epoch_ns;
+
+__attribute__((constructor)) static void process_clock_epoch_init(void)
+{
+    g_process_epoch_ns = host_monotonic_ns();
+}
+
 static uint64_t runtime_process_us(void)
 {
     static double scale = -1.0;
-    static uint64_t epoch;
     uint64_t now;
     uint64_t delta;
 
@@ -276,11 +284,13 @@ static uint64_t runtime_process_us(void)
         scale = (value && value[0]) ? strtod(value, NULL) : 1.0;
         if (scale <= 0.0)
             scale = 1.0;
-        epoch = host_monotonic_ns() / 1000ull;
     }
 
     now = host_monotonic_ns() / 1000ull;
-    delta = now - epoch;
+    {
+        const uint64_t epoch_us = g_process_epoch_ns / 1000ull;
+        delta = now > epoch_us ? now - epoch_us : 0;
+    }
 
     /* Diagnostic: report a stretched (or compressed) process clock, so a title
        that applies its delta unclamped can be told apart from one that steps a
