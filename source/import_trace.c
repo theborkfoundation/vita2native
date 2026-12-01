@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -17,7 +18,7 @@
 #endif
 
 #define THUNK_SLOT 64
-#define THUNK_SLOTS 4096
+#define THUNK_SLOTS 65536
 
 /* Enough for the whole import surface of a large title, and cheap to look at. */
 static uint8_t *g_thunks;
@@ -57,11 +58,27 @@ static uint64_t now_ns(void)
    both names each task in the order it runs. */
 #define NID_START_THREAD 0xF08DE149
 
+/* The trace reads guest memory from a thunk, so a guess that lands on an
+   unmapped page must fail cleanly instead of faulting: sceKernelStartThread's
+   argp is a job object in some engines and a plain byte count in others, and
+   treating the latter as a pointer produced exactly that. */
+static bool guest_read(uint32_t address, void *out, size_t size)
+{
+    struct iovec local = { out, size };
+    struct iovec remote = { (void *)(uintptr_t)address, size };
+
+    if (address < 0x1000)
+        return false;
+
+    return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)size;
+}
+
 static uint32_t guest_word(uint32_t address)
 {
-    if (address < 0x1000)
-        return 0;
-    return *(const uint32_t *)(uintptr_t)address;
+    uint32_t value = 0;
+
+    guest_read(address, &value, sizeof(value));
+    return value;
 }
 
 static char g_last_key[128];
@@ -76,8 +93,10 @@ static const char *guest_cstr(uint32_t address, char *buffer, size_t size)
     }
 
     while (i + 1 < size) {
-        char c = *(const char *)(uintptr_t)(address + i);
+        char c;
 
+        if (!guest_read(address + i, &c, sizeof(c)))
+            break;
         if (!c)
             break;
         buffer[i++] = (c >= 32 && c < 127) ? c : '.';
