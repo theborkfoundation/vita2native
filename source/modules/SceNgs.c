@@ -620,23 +620,24 @@ EXPORT(SceNgs, 0x534B6E3F, int32_t, sceNgsRackSetParamErrorCallback, SceNgsHRack
 /* Systems                                                                   */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * The system memspace holds the system object only: racks and voices get their
+ * own blocks through sceNgsRackGetRequiredMemorySize, which is what firmware's
+ * sizes reflect (Vita3K returns sizeof(System) here, independent of the
+ * parameters). Titles sanity-check this number, so scaling it by max_racks and
+ * max_voices is wrong: Muramasa Rebirth rejects anything above 0x1FF0
+ * (its audio setup returns an error if `size + 0x10 > 0x2000`) and then never
+ * performs NGS init at all.
+ */
 EXPORT(SceNgs, 0x6CE8B36F, int32_t, sceNgsSystemGetRequiredMemorySize,
        const SceNgsSystemInitParams *params, uint32_t *size)
 {
-    uint32_t racks;
-    uint32_t voices;
+    const uint32_t system_size = 0x1000;
 
     if (!params || !size)
         return SCE_NGS_ERROR_INVALID_PARAM;
 
-    racks = (uint32_t)(params->max_racks > 0 ? params->max_racks : 1);
-    voices = (uint32_t)(params->max_voices > 0 ? params->max_voices : 1);
-    if (racks > 64)
-        racks = 64;
-    if (voices > 256)
-        voices = 256;
-
-    *size = (0x1000 + racks * 0x200 + voices * 0x100 + 0xf) & ~0xfu;
+    *size = system_size;
     NGS_TRACE("system required size: racks %d voices %d granularity %d rate %d -> %u\n",
               params->max_racks, params->max_voices, params->granularity, params->sample_rate,
               *size);
