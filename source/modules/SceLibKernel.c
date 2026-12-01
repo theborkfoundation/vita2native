@@ -250,7 +250,8 @@ EXPORT(SceLibKernel, 0x6C60AC61, SceUID, sceIoOpen, const char *file, int flags,
     rwlockWriteUnlock(&g_vita_opened_files_lock);
 
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_FILE_IO"))
-        LOG("sceIoOpen(\"%s\") -> uid=0x%x", file ? file : "(null)", vfile->uid);
+        LOG("sceIoOpen(\"%s\") -> uid=0x%x ra=%p", file ? file : "(null)", vfile->uid,
+            __builtin_return_address(0));
 
     return vfile->uid;
 }
@@ -285,7 +286,7 @@ EXPORT(SceIofilemgr, 0xC70B8886, int, sceIoClose, SceUID fd)
     }
 
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_FILE_IO"))
-        LOG("sceIoClose(0x%x)", fd);
+        LOG("sceIoClose(0x%x) ra=%p", fd, __builtin_return_address(0));
 
     return 0;
 }
@@ -301,7 +302,8 @@ EXPORT(SceIofilemgr, 0xFDB32293, SceSSize, sceIoRead, SceUID fd, void *buf, SceS
     result = (SceSSize)fread(buf, 1, nbyte, vfile->fp);
 
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_FILE_IO"))
-        LOG("sceIoRead(0x%x, %u) -> %d", fd, (unsigned)nbyte, (int)result);
+        LOG("sceIoRead(0x%x, %u) -> %d ra=%p", fd, (unsigned)nbyte, (int)result,
+            __builtin_return_address(0));
 
     /* A host read error is not EOF: reporting the short count would silently
        truncate whatever the title is loading. */
@@ -813,8 +815,8 @@ EXPORT(SceLibKernel, 0x52315AD7, SceSSize, sceIoPread, SceUID fd, void *buf, Sce
     }
 
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_FILE_IO"))
-        LOG("sceIoPread(0x%x, %u, %lld) -> %d", fd, (unsigned)nbyte, (long long)offset,
-            (int)read);
+        LOG("sceIoPread(0x%x, %u, %lld) -> %d ra=%p", fd, (unsigned)nbyte, (long long)offset,
+            (int)read, __builtin_return_address(0));
 
     put_opened_file(vfile);
     return (SceSSize)read;

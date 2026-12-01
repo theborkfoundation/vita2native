@@ -21,6 +21,7 @@
 
 #include "log.h"
 #include "module.h"
+#include "settings.h"
 
 #define SCE_FIBER_LIBRARY_NID 0xF88DAA70
 
@@ -200,6 +201,18 @@ EXPORT(SceFiber, 0x801AB334, SceInt32, sceFiberOptParamInitialize, SceFiberOptPa
     return 0;
 }
 
+/* VITA2NATIVE_DEBUG_TRACE_FIBER reports fiber traffic. An engine that parks
+   after its first tasks is usually losing a fiber wakeup, and the trace says
+   whether the title uses fibers at all. */
+static int fiber_trace(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_FIBER");
+    return enabled;
+}
+
 EXPORT(SceFiber, 0xE160F844, SceInt32, sceFiberFinalize, SceFiber *fiber)
 {
     VitaFiber *vf = fiber_lookup(fiber);
@@ -210,6 +223,8 @@ EXPORT(SceFiber, 0xE160F844, SceInt32, sceFiberFinalize, SceFiber *fiber)
         return SCE_FIBER_ERROR_BUSY;
 
     fiber_unregister(vf);
+    if (fiber_trace())
+        LOG("sceFiberFinalize fiber=%p name=\"%s\"", (void *)fiber, vf->name);
     free(vf->owned_stack);
     free(vf);
     memset(fiber, 0, sizeof(*fiber));
@@ -233,6 +248,8 @@ EXPORT(SceFiber, 0x7DF23243, SceInt32, sceFiberRun, SceFiber *fiber, SceUInt32 a
     vf->arg_on_run = arg_on_run_to;
     vf->state = FIBER_STATE_RUNNING;
     g_fiber_thread.current = vf;
+    if (fiber_trace())
+        LOG("sceFiberRun fiber=%p name=\"%s\" arg=0x%x", (void *)fiber, vf->name, arg_on_run_to);
 
     g_fiber_thread.has_root = 1;
     swapcontext(&g_fiber_thread.root_context, &vf->context);
@@ -266,6 +283,9 @@ EXPORT(SceFiber, 0xE4283144, SceInt32, sceFiberSwitch, SceFiber *fiber, SceUInt3
     target->state = FIBER_STATE_RUNNING;
     current->state = FIBER_STATE_SUSPENDED;
     g_fiber_thread.current = target;
+    if (fiber_trace())
+        LOG("sceFiberSwitch from=\"%s\" to=%p name=\"%s\" arg=0x%x", current->name,
+            (void *)fiber, target->name, arg_on_run_to);
 
     swapcontext(&current->context, &target->context);
 
@@ -291,6 +311,9 @@ EXPORT(SceFiber, 0x3B42921F, SceInt32, sceFiberReturnToThread, SceUInt32 arg_on_
     current->arg_on_return = arg_on_return;
     current->state = FIBER_STATE_SUSPENDED;
     g_fiber_thread.current = NULL;
+    if (fiber_trace())
+        LOG("sceFiberReturnToThread fiber=%p name=\"%s\" arg=0x%x", (void *)current->guest,
+            current->name, arg_on_return);
 
     swapcontext(&current->context, &g_fiber_thread.root_context);
 

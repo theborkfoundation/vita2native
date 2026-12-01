@@ -406,7 +406,13 @@ EXPORT(SceThreadmgr, 0x1BBDE3D9, int, sceKernelDeleteThread, SceUID thid)
 
 EXPORT(SceLibKernel, 0xF08DE149, int, sceKernelStartThread, SceUID thid, SceSize arglen, void *argp)
 {
-    return start_thread(thid, arglen, argp);
+    int result = start_thread(thid, arglen, argp);
+
+    /* A title whose task threads silently fail to start just goes quiet, so a
+       refused start is always worth a line. */
+    if (result < 0)
+        LOG("sceKernelStartThread(0x%x) failed: 0x%x", thid, (unsigned)result);
+    return result;
 }
 
 EXPORT(SceThreadmgr, 0xC30B1745, int, _sceKernelStartThread, SceUID thid, SceSize arglen, void *argp)
@@ -444,8 +450,10 @@ EXPORT(SceLibKernel, 0xDDB395A9, int, sceKernelWaitThreadEnd, SceUID thid, int *
     uint64_t ns;
     Result res;
 
-    if (!ti)
+    if (!ti) {
+        LOG("sceKernelWaitThreadEnd(0x%x): no such thread", thid);
         return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
+    }
 
     if (!timeout)
         ns = UINT64_MAX;

@@ -318,8 +318,8 @@ static unsigned trace_repoint(const LoadedModuleInfo *info, uintptr_t stub, uint
     return patched;
 }
 
-static void install_target_trace(Jit *jit, const LoadedModuleInfo *info, uint32_t target,
-                                 size_t *stub_cursor)
+static void install_target_trace(const LoadedModuleInfo *info, size_t image_size,
+                                 uint32_t target, size_t *stub_cursor)
 {
     uintptr_t rx = (uintptr_t)info->code_rx;
     uintptr_t rw = (uintptr_t)info->code_rw;
@@ -334,8 +334,8 @@ static void install_target_trace(Jit *jit, const LoadedModuleInfo *info, uint32_
         return;
     }
 
-    if (!rx || !rw || stub_offset + TRACE_STUB_SIZE > jit->size) {
-        LOG("Trace: no room for a stub (offset 0x%zx, jit 0x%zx)", stub_offset, jit->size);
+    if (!rx || !rw || stub_offset + TRACE_STUB_SIZE > image_size) {
+        LOG("Trace: no room for a stub (offset 0x%zx, image 0x%zx)", stub_offset, image_size);
         return;
     }
 
@@ -1124,20 +1124,24 @@ int main(int argc, char *argv[])
         const char *breakpoint = vita2native_env_str("VITA2NATIVE_LOADER_PATCH_BKPT");
         const char *patch_list = vita2native_env_str("VITA2NATIVE_LOADER_PATCH");
 
+        /* The image is mapped at its Vita address rather than into a separate
+           JIT buffer, so `jit` is empty here; the debug patching helpers have to
+           work off the image itself. */
         g_main_image_rw = (uintptr_t)main_info.code_rw;
-        g_main_image_size = jit.size;
+        g_main_image_size = image_code_end(&main_info, (uintptr_t)main_info.code_rx);
 
         /* VITA2NATIVE_DEBUG_DUMP_MAIN_CODE=<path> writes the relocated main image. */
         {
             const char *dump_path = vita2native_env_str("VITA2NATIVE_DEBUG_DUMP_MAIN_CODE");
 
-            if (dump_path && main_info.code_rw && jit.size) {
+            if (dump_path && g_main_image_rw && g_main_image_size) {
                 FILE *file = fopen(dump_path, "wb");
 
                 if (file) {
-                    fwrite(main_info.code_rw, 1, jit.size, file);
+                    fwrite((const void *)g_main_image_rw, 1, g_main_image_size, file);
                     fclose(file);
-                    LOG("Dumped main image code to %s (%zu bytes)", dump_path, jit.size);
+                    LOG("Dumped main image code to %s (%zu bytes)", dump_path,
+                        g_main_image_size);
                 }
             }
         }
@@ -1155,7 +1159,7 @@ int main(int argc, char *argv[])
             LOG("Trace: env=%s rx=%p rw=%p", targets ? targets : "(unset)",
                 main_info.code_rx, main_info.code_rw);
 
-            if (targets && jit.rw) {
+            if (targets && g_main_image_rw) {
                 size_t stub_cursor =
                     (image_code_end(&main_info, (uintptr_t)main_info.code_rx) + 3) & ~(size_t)3;
                 const char *cursor = targets;
@@ -1164,7 +1168,8 @@ int main(int argc, char *argv[])
                     char *target_end = NULL;
                     unsigned long target = strtoul(cursor, &target_end, 0);
 
-                    install_target_trace(&jit, &main_info, (uint32_t)target, &stub_cursor);
+                    install_target_trace(&main_info, g_main_image_size, (uint32_t)target,
+                                         &stub_cursor);
                     cursor = (*target_end == ',') ? target_end + 1 : target_end;
                     if (!*cursor)
                         break;
@@ -1173,19 +1178,23 @@ int main(int argc, char *argv[])
         }
 #endif
 
-        if (breakpoint && jit.rw) {
+        if (breakpoint && g_main_image_rw) {
             unsigned long offset = strtoul(breakpoint, NULL, 0);
 
-            if (offset + 2 <= jit.size) {
+            if (offset + 2 <= g_main_image_size) {
                 const uint16_t udf = 0xde00;
+                uint8_t *image = (uint8_t *)g_main_image_rw;
 
-                memcpy((uint8_t *)jit.rw + offset, &udf, sizeof(udf));
-                __builtin___clear_cache((char *)jit.rw, (char *)jit.rw + jit.size);
-                LOG("Patched guest code at 0x%lx with udf #0", offset);
+                memcpy(image + offset, &udf, sizeof(udf));
+                __builtin___clear_cache((char *)image, (char *)image + g_main_image_size);
+                LOG("Patched guest code at 0x%llx with udf #0", (unsigned long long)offset);
+            } else {
+                LOG("Breakpoint offset 0x%llx is outside the image (0x%zx bytes)",
+                    (unsigned long long)offset, g_main_image_size);
             }
         }
 
-        if (patch_list && jit.rw) {
+        if (patch_list && g_main_image_rw) {
             const char *cursor = patch_list;
 
             while (*cursor) {
@@ -1199,11 +1208,12 @@ int main(int argc, char *argv[])
 
                 unsigned long value = strtoul(end + 1, &end, 16);
 
-                if (offset + 2 <= jit.size) {
+                if (offset + 2 <= g_main_image_size) {
                     const uint16_t halfword = (uint16_t)value;
 
-                    memcpy((uint8_t *)jit.rw + offset, &halfword, sizeof(halfword));
-                    LOG("Patched guest code at 0x%lx with 0x%04lx", offset, value);
+                    memcpy((uint8_t *)g_main_image_rw + offset, &halfword, sizeof(halfword));
+                    LOG("Patched guest code at 0x%llx with 0x%04lx",
+                        (unsigned long long)offset, value);
                 }
 
                 cursor = (*end == ',') ? end + 1 : end;
@@ -1211,7 +1221,8 @@ int main(int argc, char *argv[])
                     break;
             }
 
-            __builtin___clear_cache((char *)jit.rw, (char *)jit.rw + jit.size);
+            __builtin___clear_cache((char *)g_main_image_rw,
+                                    (char *)g_main_image_rw + g_main_image_size);
         }
 
         LOG("Launching PlayStation Vita executable!");

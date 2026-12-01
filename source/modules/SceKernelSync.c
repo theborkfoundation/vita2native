@@ -135,10 +135,41 @@ static void realtime_deadline_from_us(struct timespec *ts, SceUInt microseconds)
     }
 }
 
+/* VITA2NATIVE_DEBUG_TRACE_WAITS logs every potentially blocking wait on entry
+   and on return. A title that stalls leaves an ENTER with no matching EXIT,
+   which names the object and thread it is stuck on instead of only showing the
+   frame loop still running. */
+static int trace_waits(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_WAITS");
+    return enabled;
+}
+
+static void trace_wait_enter(const char *kind, SceUID uid, const char *name, const char *spec)
+{
+    if (trace_waits())
+        LOG("%s WAIT-ENTER uid=0x%x \"%s\" %s thid=0x%x ra=%p", kind, uid, name ? name : "",
+            spec, trace_thread_uid(), __builtin_return_address(0));
+}
+
+static void trace_wait_exit(const char *kind, SceUID uid, const char *name, int result,
+                            uint64_t start_ns)
+{
+    if (trace_waits())
+        LOG("%s WAIT-EXIT uid=0x%x \"%s\" rc=0x%x after %llums", kind, uid,
+            name ? name : "", (unsigned)result,
+            (unsigned long long)((host_monotonic_ns() - start_ns) / 1000000ull));
+}
+
 /* Returns 0, or a negative SCE error. `timeout` is in microseconds. */
 static int sema_wait(VitaSemaInfo *sema, int need, const SceUInt *timeout)
 {
     int result = 0;
+    uint64_t wait_start_ns = 0;
+    char spec[64];
 
     if (need <= 0)
         return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
@@ -166,6 +197,12 @@ static int sema_wait(VitaSemaInfo *sema, int need, const SceUInt *timeout)
                 result = SCE_KERNEL_ERROR_WAIT_DELETE;
                 break;
             }
+            if (!wait_start_ns) {
+                snprintf(spec, sizeof(spec), "need=%d count=%d timeout=%s", need, sema->count,
+                         timed ? "yes" : "no");
+                trace_wait_enter("Sema", sema->uid, sema->name, spec);
+                wait_start_ns = host_monotonic_ns();
+            }
             sema->waiting++;
 
             if (timed) {
@@ -190,6 +227,10 @@ static int sema_wait(VitaSemaInfo *sema, int need, const SceUInt *timeout)
 
         pthread_mutex_unlock(&sema->mutex);
     }
+
+    if (wait_start_ns)
+        trace_wait_exit("Sema", sema->uid, sema->name, result, wait_start_ns);
+
     return result;
 }
 
@@ -540,6 +581,8 @@ static int event_flag_wait(VitaEventFlagInfo *evf, uint32_t bits, SceUInt wait,
                            uint32_t *out_bits, const SceUInt *timeout, bool blocking)
 {
     int result = 0;
+    uint64_t wait_start_ns = 0;
+    char spec[64];
 
     if (blocking)
         SceKernelThreadMgr_run_pending_callbacks();
@@ -587,6 +630,12 @@ static int event_flag_wait(VitaEventFlagInfo *evf, uint32_t bits, SceUInt wait,
             break;
         }
 
+        if (!wait_start_ns) {
+            snprintf(spec, sizeof(spec), "bits=0x%x wait=0x%x pattern=0x%x timeout=%s", bits, wait,
+                     evf->pattern, timed ? "yes" : "no");
+            trace_wait_enter("Evf", evf->uid, evf->name, spec);
+            wait_start_ns = host_monotonic_ns();
+        }
         evf->waiting++;
         if (timed) {
             if (pthread_cond_timedwait(&evf->cond, &evf->mutex, &deadline) == ETIMEDOUT)
@@ -607,6 +656,9 @@ static int event_flag_wait(VitaEventFlagInfo *evf, uint32_t bits, SceUInt wait,
 
     pthread_mutex_unlock(&evf->mutex);
     }
+
+    if (wait_start_ns)
+        trace_wait_exit("Evf", evf->uid, evf->name, result, wait_start_ns);
     return result;
 }
 
@@ -677,7 +729,14 @@ EXPORT(SceThreadmgr, 0xEC94DFF7, int, sceKernelSetEventFlag, SceUID uid, unsigne
         return SCE_KERNEL_ERROR_UNKNOWN_EVF_ID;
 
     pthread_mutex_lock(&evf->mutex);
+    if (trace_waits() && (evf->pattern & bits) == bits)
+        LOG("Evf SET uid=0x%x \"%s\" bits=0x%x already set (pattern=0x%x) thid=0x%x ra=%p", uid,
+            evf->name, bits, evf->pattern, trace_thread_uid(), __builtin_return_address(0));
     evf->pattern |= bits;
+    if (trace_waits())
+        LOG("Evf SET uid=0x%x \"%s\" bits=0x%x pattern=0x%x waiting=%d thid=0x%x ra=%p", uid,
+            evf->name, bits, evf->pattern, evf->waiting, trace_thread_uid(),
+            __builtin_return_address(0));
     pthread_cond_broadcast(&evf->cond);
     pthread_mutex_unlock(&evf->mutex);
 
@@ -694,6 +753,10 @@ EXPORT(SceThreadmgr, 0x4CB87CA7, int, sceKernelClearEventFlag, SceUID uid, unsig
 
     pthread_mutex_lock(&evf->mutex);
     evf->pattern &= ~bits;
+    if (trace_waits())
+        LOG("Evf CLEAR uid=0x%x \"%s\" bits=0x%x pattern=0x%x waiting=%d thid=0x%x ra=%p", uid,
+            evf->name, bits, evf->pattern, evf->waiting, trace_thread_uid(),
+            __builtin_return_address(0));
     pthread_cond_broadcast(&evf->cond);
     pthread_mutex_unlock(&evf->mutex);
 

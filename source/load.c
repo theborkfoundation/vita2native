@@ -7,6 +7,7 @@
 
 #include "arm-encode.h"
 #include "host.h"
+#include "import_trace.h"
 #include "jit.h"
 #include "load.h"
 #include "log.h"
@@ -563,6 +564,19 @@ static int load_segments(Jit *jit, void **entry, Elf32_Addr e_entry, segment_inf
 
             segments[i].rx_addr = segments[i].rw_addr = segments[i].p_vaddr;
 
+            /* Same bookkeeping as the JIT path: the debug helpers in main.c
+               derive the image extent from these, and the identity mapping
+               returns early. */
+            if (info && info->num_segments < LOAD_MAX_SEGMENTS) {
+                LoadedSegment *out = &info->segments[info->num_segments++];
+
+                out->perms = segments[i].p_flags;
+                out->vita_vaddr = segments[i].p_vaddr;
+                out->vaddr = (void *)segments[i].p_vaddr;
+                out->memsz = segments[i].p_memsz;
+                out->filesz = segments[i].p_filesz;
+            }
+
             if (segments[i].p_filesz)
                 memcpy((void *)segments[i].rw_addr, segments[i].src_data, segments[i].p_filesz);
             if (segments[i].p_memsz > segments[i].p_filesz)
@@ -930,16 +944,28 @@ static int resolve_imports(uintptr_t rx_base, uintptr_t rw_base, sce_module_impo
         addr = module_get_func_export(lib_nid, nid, importer);
 
         if (addr) {
+            uintptr_t entry = import_trace_wrap(nid, (uintptr_t)addr);
+
             if (trace_imports())
                 LOG("  Resolved NID 0x%08" PRIx32 " to %p (stub 0x%08" PRIx32 ")", nid, addr,
                     (uint32_t)(rx_base + ((uintptr_t)stub - rw_base)));
-            stub[0] = arm_encode_movw(12, (uint16_t)(uintptr_t)addr);
-            stub[1] = arm_encode_movt(12, (uint16_t)(((uintptr_t)addr) >> 16));
+            stub[0] = arm_encode_movw(12, (uint16_t)entry);
+            stub[1] = arm_encode_movt(12, (uint16_t)(entry >> 16));
             stub[2] = arm_encode_bx(12);
         } else {
-            stub[0] = arm_encode_movw(0, (uint16_t)SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID);
-            stub[1] = arm_encode_movt(0, (uint16_t)(SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID >> 16));
-            stub[2] = arm_encode_ret();
+            uintptr_t entry = import_trace_wrap_missing(
+                nid, (uint32_t)SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID);
+
+            if (entry) {
+                stub[0] = arm_encode_movw(12, (uint16_t)entry);
+                stub[1] = arm_encode_movt(12, (uint16_t)(entry >> 16));
+                stub[2] = arm_encode_bx(12);
+            } else {
+                stub[0] = arm_encode_movw(0, (uint16_t)SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID);
+                stub[1] =
+                    arm_encode_movt(0, (uint16_t)(SCE_KERNEL_ERROR_MODULEMGR_NO_FUNC_NID >> 16));
+                stub[2] = arm_encode_ret();
+            }
             LOG("  Could not resolve NID 0x%08" PRIx32 " (stub at 0x%08" PRIx32
                 "), export not found!",
                 nid, (uint32_t)(rx_base + ((uintptr_t)stub - rw_base)));
