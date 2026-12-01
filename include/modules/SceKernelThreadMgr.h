@@ -36,7 +36,7 @@ int SceKernelThreadMgr_init(void);
 /* Called from the guest signal handler: hands a faulting thread's context to a
    VM runtime that is waiting for one. Returns true when it took the fault, in
    which case the handler must return (the context may have been redirected). */
-bool SceKernelThreadMgr_deliver_fault(void *ucontext);
+bool SceKernelThreadMgr_deliver_fault(void *ucontext, int signal, unsigned long fault_addr);
 int SceKernelThreadMgr_finish(void);
 
 /* Semaphores, event flags and lightweight mutexes. */

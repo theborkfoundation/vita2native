@@ -653,7 +653,20 @@ static void guest_signal_handler(int signal, siginfo_t *info, void *context)
      * the fault: it parks this thread with its context and later redirects it,
      * so the handler must return rather than tear the process down.
      */
-    if (SceKernelThreadMgr_deliver_fault(context))
+    {
+        static int handoffs;
+
+        /* The first few hand-offs are worth a stack: the runtime resumes into
+           code the guest stack names, and a wrong redirect shows up as a
+           caller that has no business being there. */
+        if (handoffs < 3 && vita2native_env_flag("VITA2NATIVE_DEBUG_MONO")) {
+            handoffs++;
+            dump_guest_stack((unsigned long)uc->uc_mcontext.arm_sp, NULL);
+        }
+    }
+
+    if (SceKernelThreadMgr_deliver_fault(context, signal,
+                                         info ? (unsigned long)info->si_addr : 0UL))
         return;
 
     length = snprintf(message, sizeof(message),

@@ -165,6 +165,7 @@ static const Setting g_settings[] = {
     FLAG("VITA2NATIVE_DEBUG_TRACE_ALLOC", "log guest malloc/free calls"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_SYNC", "log mutex and semaphore operations"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_THREAD_ID", "log the guest/host thread id mapping"),
+    FLAG("VITA2NATIVE_DEBUG_MONO", "log the VM register/context and exception hand-off"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_THREAD_STACK", "log each thread's stack allocation"),
     FLAG("VITA2NATIVE_DEBUG_TRACE_FILE_IO", "log guest file opens and I/O"),
     STR("VITA2NATIVE_THREAD_NICE", "map: guest thread priority -> host nice (default: flat)"),
