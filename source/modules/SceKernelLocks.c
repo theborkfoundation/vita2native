@@ -20,10 +20,12 @@
 #include <psp2/kernel/threadmgr/lw_cond.h>
 #include <psp2/kernel/threadmgr/rwlock.h>
 
+#include "log.h"
 #include "module.h"
 #include "modules/SceKernelSync.h"
 #include "modules/SceKernelThreadMgr.h"
 #include "modules/SceSysmem.h"
+#include "settings.h"
 
 #define VITA_RWLOCK_SLOTS 64
 #define VITA_LWCOND_SLOTS 64
@@ -421,6 +423,15 @@ int SceKernelLocks_classify_uid(SceUID uid)
     return -1;
 }
 
+static bool trace_locks(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_SYNC");
+    return enabled != 0;
+}
+
 static int lwcond_wait(SceKernelLwCondWork *work, unsigned int *timeout)
 {
     VitaLwCond *cond = lwcond_from_work(work);
@@ -430,6 +441,11 @@ static int lwcond_wait(SceKernelLwCondWork *work, unsigned int *timeout)
         return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
     if (!cond->mutex)
         return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
+
+    if (trace_locks())
+        LOG("LwCondWait work=%p name=\"%s\" mutex_work=%p owner=0x%x thid=0x%x waiting=%d",
+            work, cond->name, cond->mutex->work, cond->mutex->owner, current_thread_uid(),
+            cond->waiting);
 
     cond->waiting++;
     if (timeout) {
@@ -512,6 +528,9 @@ EXPORT(SceLibKernel, 0x48C7EAE6, int, sceKernelCreateLwCond, SceKernelLwCondWork
     }
 
     cond->mutex = SceKernelSync_lw_mutex_from_work(lw_mutex);
+    if (trace_locks())
+        LOG("LwCondCreate work=%p name=\"%s\" mutex_work=%p mutex=%p thid=0x%x", work,
+            name ? name : "(null)", lw_mutex, cond->mutex, current_thread_uid());
     cond->uid = SceSysmem_get_next_uid();
     cond->attr = attr;
     cond->work = work;
@@ -569,6 +588,11 @@ EXPORT(SceLibKernel, 0x3AC63B9A, int, sceKernelSignalLwCond, SceKernelLwCondWork
 
     if (!cond)
         return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
+
+    if (trace_locks())
+        LOG("LwCondSignal work=%p name=\"%s\" mutex_work=%p thid=0x%x waiting=%d", work,
+            cond->name, cond->mutex ? cond->mutex->work : NULL, current_thread_uid(),
+            cond->waiting);
 
     pthread_cond_signal(&cond->cond);
     return 0;

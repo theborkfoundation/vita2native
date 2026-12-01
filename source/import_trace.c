@@ -129,9 +129,9 @@ void import_trace_hit(uint32_t nid, uint32_t call_site, const uint32_t *frame)
         return;
     }
 
-    LOG("import +%.3f thid=0x%x nid=0x%08x from 0x%08x a0=0x%08x a1=0x%08x a2=0x%08x", seconds,
-        ti ? (unsigned)ti->uid : 0u, (unsigned)nid, (unsigned)call_site,
-        (unsigned)frame[0], (unsigned)frame[1], (unsigned)frame[2]);
+    LOG("import +%.3f thid=0x%x nid=0x%08x from 0x%08x a0=0x%08x a1=0x%08x a2=0x%08x a3=0x%08x",
+        seconds, ti ? (unsigned)ti->uid : 0u, (unsigned)nid, (unsigned)call_site,
+        (unsigned)frame[0], (unsigned)frame[1], (unsigned)frame[2], (unsigned)frame[3]);
 }
 
 static uint8_t *thunk_page(void)
