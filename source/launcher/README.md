@@ -100,7 +100,10 @@ If a title folder contains an optional `v2n.toml`, the launcher reads `name`,
 `description`, `category`, `rating`, `art` (or `hero`), `boxart` (or `cover`),
 and `screenshots` (string or array of strings), either as top-level keys or
 under `[meta]` / `[game]` and `[media]`, plus per-game overrides under
-`[settings]` (`auto_frame_skip` and `auto_render_scale` booleans). Image fields
+`[settings]` (`auto_frame_skip`, `auto_render_scale` and `msaa` booleans; `msaa`
+defaults to true, and turning it off launches the title with
+`VITA2NATIVE_GFX_NO_MSAA=1`, which a scene that is fill-rate bound on a small
+GPU often needs). Image fields
 accept glob patterns (`*`, `?`, `**`) relative to the title directory.
 `loader` is retained for launching titles from Game Info (currently a placeholder). The optional logo replaces the built-in mark on the splash and
 header, retaining its aspect ratio. If it cannot be loaded, the launcher shows a

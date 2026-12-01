@@ -136,12 +136,8 @@ void State::set_game_setting(int index, std::optional<bool> value)
     if (info_game < 0 || info_game >= static_cast<int>(games.size()))
         return;
     auto &game = games[info_game];
-    bool *field = nullptr;
-    if (index == 0)
-        field = &game.settings.auto_frame_skip;
-    else if (index == 1)
-        field = &game.settings.auto_render_scale;
-    else
+    bool *field = game.settings.field_at(index);
+    if (!field)
         return;
 
     const bool next = value.has_value() ? *value : !*field;

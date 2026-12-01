@@ -186,7 +186,8 @@ std::string read_string_value(const toml::node *node)
     return {};
 }
 
-bool read_bool_setting(const toml::table &root, const char *key, const char *alias)
+bool read_bool_setting(const toml::table &root, const char *key, const char *alias,
+                       bool fallback = false)
 {
     auto lookup = [&](const char *name) -> const toml::node * {
         if (!name)
@@ -206,12 +207,12 @@ bool read_bool_setting(const toml::table &root, const char *key, const char *ali
     if (!node)
         node = lookup(alias);
     if (!node)
-        return false;
+        return fallback;
     if (auto b = node->value<bool>())
         return *b;
     if (auto i = node->value<int64_t>())
         return *i != 0;
-    return false;
+    return fallback;
 }
 
 void append_media_field(const fs::path &game_dir, const toml::node *node,
@@ -340,9 +341,13 @@ void load_metadata(GameEntry &entry)
             entry.icon = std::move(icon);
         append_media_field(entry.dir, find_key(root, "media", "game", "screenshots"),
                            entry.screenshots);
-        entry.settings.auto_frame_skip = read_bool_setting(root, "auto_frame_skip", "auto_frameskip");
+        entry.settings.auto_frame_skip =
+            read_bool_setting(root, "auto_frame_skip", "auto_frameskip");
         entry.settings.auto_render_scale =
             read_bool_setting(root, "auto_render_scale", "auto_render_scaling");
+        /* On unless the file says otherwise, so titles imported before the
+           key existed keep the hardware's multisampling. */
+        entry.settings.msaa = read_bool_setting(root, "msaa", nullptr, true);
     } catch (const std::exception &err) {
         fprintf(stderr, "Could not parse %s: %s\n", toml_path.string().c_str(), err.what());
     }
@@ -389,6 +394,34 @@ std::vector<GameEntry> scan_games(const fs::path &games_path)
     return games;
 }
 
+bool GameSettings::value_at(int index) const
+{
+    switch (index) {
+    case 0:
+        return auto_frame_skip;
+    case 1:
+        return auto_render_scale;
+    case 2:
+        return msaa;
+    default:
+        return false;
+    }
+}
+
+bool *GameSettings::field_at(int index)
+{
+    switch (index) {
+    case 0:
+        return &auto_frame_skip;
+    case 1:
+        return &auto_render_scale;
+    case 2:
+        return &msaa;
+    default:
+        return nullptr;
+    }
+}
+
 bool save_game_settings(const GameEntry &entry, std::string &error_out)
 {
     error_out.clear();
@@ -423,6 +456,7 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     auto &settings = *root["settings"].as_table();
     settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
+    settings.insert_or_assign("msaa", entry.settings.msaa);
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 

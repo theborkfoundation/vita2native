@@ -9,6 +9,16 @@ namespace launcher
 struct GameSettings {
     bool auto_frame_skip = false;
     bool auto_render_scale = false;
+    /* Multisampling is on unless a title turns it off: it is what the hardware
+       does, and only fill-rate bound scenes on a small GPU want it gone. */
+    bool msaa = true;
+
+    /* The settings screen edits these by index, and the rows, the saved keys
+       and the launch flags have to stay in the same order. */
+    static constexpr int count = 3;
+
+    bool value_at(int index) const;
+    bool *field_at(int index);
 };
 
 struct GameEntry {

@@ -84,6 +84,12 @@ struct CacheKeyHash {
 };
 
 constexpr size_t image_cache_limit = 48;
+
+/* Game settings rows: three of them plus the note fit above the footer. */
+constexpr float settings_row_top = 104.0f;
+constexpr float settings_row_height = 80.0f;
+constexpr float settings_row_step = 86.0f;
+constexpr float settings_note_top = 366.0f;
 std::list<CacheKey> image_lru;
 std::unordered_map<CacheKey, std::pair<std::shared_ptr<ImageBuffer>, std::list<CacheKey>::iterator>,
                    CacheKeyHash>
@@ -1167,28 +1173,32 @@ void create_ui_tree()
         static constexpr const char *kTitles[State::game_setting_count] = {
             "Auto frame skip",
             "Auto render scaling",
+            "MSAA",
         };
         static constexpr const char *kSubtitles[State::game_setting_count] = {
             "Skip rendering frames when below 60 Hz to keep game speed",
             "Render scenes at display resolution before upscaling",
+            "Hardware multisampling; turn off when a scene is fill-rate bound",
         };
         for (int i = 0; i < State::game_setting_count; ++i) {
             auto &row = ui_objs.settings_rows[i];
-            const float y = 108.0f + i * 100.0f;
-            row.root = make_box(ui_objs.settings_layer, 25, y, 590, 86, rgb(24, 40, 51), 225, 7);
-            row.title = make_label(row.root, 20, 16, kTitles[i], fonts.bold_20,
+            const float y = settings_row_top + i * settings_row_step;
+            row.root = make_box(ui_objs.settings_layer, 25, y, 590, settings_row_height,
+                                rgb(24, 40, 51), 225, 7);
+            row.title = make_label(row.root, 20, 14, kTitles[i], fonts.bold_20,
                                    rgb(245, 250, 251), 460);
-            row.subtitle = make_label(row.root, 20, 47, kSubtitles[i], fonts.reg_14,
+            row.subtitle = make_label(row.root, 20, 44, kSubtitles[i], fonts.reg_14,
                                       rgb(164, 188, 196), 470);
-            row.switch_track = make_box(row.root, 514, 28, 56, 30, rgb(42, 66, 80), 255, 15);
+            row.switch_track = make_box(row.root, 514, 25, 56, 30, rgb(42, 66, 80), 255, 15);
             row.switch_thumb =
                 make_box(row.switch_track, 4, 4, 22, 22, rgb(199, 218, 224), 255, 11);
-            row.border = make_box(row.root, 0, 0, 590, 86, rgb(0, 0, 0), LV_OPA_TRANSP, 7);
+            row.border = make_box(row.root, 0, 0, 590, settings_row_height, rgb(0, 0, 0),
+                                  LV_OPA_TRANSP, 7);
             lv_obj_set_style_border_width(row.border, sc_border(1), 0);
         }
     }
     ui_objs.settings_note =
-        make_label(ui_objs.settings_layer, 25, 310,
+        make_label(ui_objs.settings_layer, 25, 366,
                    "Stored per game in v2n.toml and passed to vita2native on launch.",
                    fonts.reg_14, rgb(140, 165, 176), 590);
     lv_obj_add_flag(ui_objs.settings_layer, LV_OBJ_FLAG_HIDDEN);
@@ -2002,13 +2012,13 @@ void sync_game_settings(const State &a, Uint32 now)
     for (int i = 0; i < State::game_setting_count; ++i) {
         const float show = entrance(a, now, 60 + i * 70);
         auto &row = ui_objs.settings_rows[i];
-        set_pos_if_changed(row.root, sc(25), sc(108.0f + i * 100.0f + 10.0f * (1.0f - show)));
+        set_pos_if_changed(row.root, sc(25),
+                           sc(settings_row_top + i * settings_row_step + 10.0f * (1.0f - show)));
         set_opa_if_changed(row.root, opa_from_float(show));
 
         if (changed) {
             const bool focused = (a.game_settings_focus == i);
-            const bool enabled =
-                (i == 0) ? game.settings.auto_frame_skip : game.settings.auto_render_scale;
+            const bool enabled = game.settings.value_at(i);
             lv_obj_set_style_bg_color(row.root, focused ? rgb(30, 50, 63) : rgb(24, 40, 51), 0);
             lv_obj_set_style_border_color(row.border,
                                           focused ? rgb(248, 252, 255) : rgb(255, 255, 255), 0);
@@ -2025,7 +2035,8 @@ void sync_game_settings(const State &a, Uint32 now)
 
     const float note_ent = entrance(a, now, 200);
     set_opa_if_changed(ui_objs.settings_note, opa_from_float(note_ent));
-    set_pos_if_changed(ui_objs.settings_note, sc(25), sc(310.0f + 8.0f * (1.0f - note_ent)));
+    set_pos_if_changed(ui_objs.settings_note, sc(25),
+                       sc(settings_note_top + 8.0f * (1.0f - note_ent)));
 
     last_settings_game = a.info_game;
     last_settings_revision = a.settings_revision;

@@ -143,7 +143,7 @@ struct State {
     int screenshot_index = 0;
     int game_settings_focus = 0;
     int settings_revision = 0;
-    static constexpr int game_setting_count = 2;
+    static constexpr int game_setting_count = GameSettings::count;
 
     std::vector<NpsEntry> catalog;
     std::vector<size_t> filtered_catalog;
