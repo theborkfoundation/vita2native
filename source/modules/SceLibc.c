@@ -33,6 +33,7 @@
 #include "host_psarc.h"
 #include "log.h"
 #include "module.h"
+#include "modules/SceSysmem.h"
 #include "mspace.h"
 #include "settings.h"
 
@@ -379,9 +380,189 @@ static bool trace_alloc(void)
     return enabled != 0;
 }
 
+/*
+ * Guest heap.
+ *
+ * On firmware the application's libc allocates from a memblock, so guest heap
+ * memory lives inside the Vita user range and starts zeroed. Backing the guest
+ * allocators with the host allocator instead hands out memory this loader has
+ * already written, outside that range, and titles notice both. PCSE00064's
+ * renderer reads a flag its constructor never initialises, gets a stale 1, and
+ * follows a null display list into a SIGSEGV; other titles validate pointers
+ * against 0x81000000-0xBFFFFFFF and reject a host address outright.
+ *
+ * Arenas are zeroed memblocks carved by the same dlmalloc the title's own libc
+ * exposes through the sce_mspace_* entries below, so a block obtained through
+ * an import and one obtained by inline dlmalloc code have the same layout. They
+ * grow geometrically up to GUEST_HEAP_TOTAL_MAX; past that the host allocator
+ * keeps the title running rather than failing an allocation firmware would
+ * grant.
+ */
+#define GUEST_HEAP_ARENAS    8
+#define GUEST_HEAP_FIRST     (8u << 20)
+#define GUEST_HEAP_ARENA_MAX (64u << 20)
+#define GUEST_HEAP_TOTAL_MAX (192u << 20)
+#define GUEST_HEAP_MALLOC_ALIGN (2 * sizeof(void *))
+
+typedef struct {
+    VitaMspace mspace;
+    uintptr_t base;
+    size_t size;
+} GuestHeapArena;
+
+/* SceSysmem owns the guest address range and is linked into the emulator, but
+   not into the standalone libc smoke test; there the heap falls back to host
+   memory instead. */
+extern void *SceSysmem_alloc_guest_scratch(const char *name, uint32_t size)
+    __attribute__((weak));
+
+static GuestHeapArena g_guest_heap[GUEST_HEAP_ARENAS];
+static unsigned int g_guest_heap_arenas;
+static size_t g_guest_heap_bytes;
+static size_t g_guest_heap_next = GUEST_HEAP_FIRST;
+static pthread_mutex_t g_guest_heap_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Called with g_guest_heap_lock held. */
+static bool guest_heap_add_arena(size_t request)
+{
+    size_t size = g_guest_heap_next;
+    void *base;
+    VitaMspace mspace;
+
+    if (g_guest_heap_arenas >= GUEST_HEAP_ARENAS)
+        return false;
+
+    /* A single block bigger than the next arena gets an arena that fits it. */
+    if (request + (1u << 20) > size)
+        size = request + (1u << 20);
+    size = (size + (1u << 20) - 1) & ~((size_t)((1u << 20) - 1));
+    if (size > GUEST_HEAP_ARENA_MAX)
+        size = GUEST_HEAP_ARENA_MAX;
+    if (size < request || g_guest_heap_bytes + size > GUEST_HEAP_TOTAL_MAX)
+        return false;
+
+    if (!SceSysmem_alloc_guest_scratch)
+        return false;
+    base = SceSysmem_alloc_guest_scratch("SceLibcHeap", (uint32_t)size);
+    if (!base)
+        return false;
+    mspace = vita_mspace_create(base, size);
+    if (!mspace)
+        return false;
+
+    g_guest_heap[g_guest_heap_arenas].mspace = mspace;
+    g_guest_heap[g_guest_heap_arenas].base = (uintptr_t)base;
+    g_guest_heap[g_guest_heap_arenas].size = size;
+    g_guest_heap_arenas++;
+    g_guest_heap_bytes += size;
+    if (g_guest_heap_next < GUEST_HEAP_ARENA_MAX / 2)
+        g_guest_heap_next *= 2;
+    else
+        g_guest_heap_next = GUEST_HEAP_ARENA_MAX;
+
+    LOG("SceLibc: guest heap arena %u at %p, %u MB (%u MB total)",
+        g_guest_heap_arenas - 1, base, (unsigned)(size >> 20),
+        (unsigned)(g_guest_heap_bytes >> 20));
+    return true;
+}
+
+/* The arena that owns a block, or NULL for anything not handed out here. */
+static VitaMspace guest_heap_owner(const void *block)
+{
+    const uintptr_t address = (uintptr_t)block;
+    VitaMspace mspace = NULL;
+
+    pthread_mutex_lock(&g_guest_heap_lock);
+    for (unsigned int i = 0; i < g_guest_heap_arenas; i++) {
+        if (address >= g_guest_heap[i].base &&
+            address < g_guest_heap[i].base + g_guest_heap[i].size) {
+            mspace = g_guest_heap[i].mspace;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_guest_heap_lock);
+
+    return mspace;
+}
+
+static void *guest_heap_alloc(size_t size, size_t alignment)
+{
+    void *block = NULL;
+
+    if (size == 0)
+        size = 1;
+
+    pthread_mutex_lock(&g_guest_heap_lock);
+    for (;;) {
+        for (unsigned int i = g_guest_heap_arenas; i > 0; i--) {
+            VitaMspace mspace = g_guest_heap[i - 1].mspace;
+
+            block = alignment > GUEST_HEAP_MALLOC_ALIGN
+                        ? vita_mspace_memalign(mspace, alignment, size)
+                        : vita_mspace_malloc(mspace, size);
+            if (block)
+                break;
+        }
+        if (block || !guest_heap_add_arena(size))
+            break;
+    }
+    pthread_mutex_unlock(&g_guest_heap_lock);
+
+    if (block)
+        return block;
+
+    /* Out of guest range: a zeroed host block keeps the title running. */
+    if (alignment > GUEST_HEAP_MALLOC_ALIGN) {
+        if (posix_memalign(&block, alignment, size) != 0)
+            return NULL;
+        memset(block, 0, size);
+        return block;
+    }
+
+    return calloc(1, size);
+}
+
+static void guest_heap_release(void *block)
+{
+    VitaMspace mspace;
+
+    if (!block)
+        return;
+
+    mspace = guest_heap_owner(block);
+    if (mspace) {
+        vita_mspace_free(mspace, block);
+        return;
+    }
+
+    free(block);
+}
+
+static void *guest_heap_resize(void *block, size_t size)
+{
+    VitaMspace mspace;
+
+    if (!block)
+        return guest_heap_alloc(size, 0);
+    if (size == 0) {
+        guest_heap_release(block);
+        return NULL;
+    }
+
+    mspace = guest_heap_owner(block);
+    if (!mspace)
+        return realloc(block, size);
+
+    pthread_mutex_lock(&g_guest_heap_lock);
+    block = vita_mspace_realloc(mspace, block, size);
+    pthread_mutex_unlock(&g_guest_heap_lock);
+
+    return block;
+}
+
 EXPORT(SceLibc, 0x775a0cb2, void *, vita_malloc, size_t size)
 {
-    void *block = malloc(size);
+    void *block = guest_heap_alloc(size, 0);
 
     if (trace_alloc())
         LOG("malloc(%u) -> %p", (unsigned)size, block);
@@ -391,7 +572,14 @@ EXPORT(SceLibc, 0x775a0cb2, void *, vita_malloc, size_t size)
 
 EXPORT(SceLibc, 0xe7ec3d0b, void *, vita_calloc, size_t count, size_t size)
 {
-    void *block = calloc(count, size);
+    void *block;
+
+    if (count != 0 && size > SIZE_MAX / count)
+        return NULL;
+
+    block = guest_heap_alloc(count * size, 0);
+    if (block)
+        memset(block, 0, count * size);
 
     if (trace_alloc())
         LOG("calloc(%u, %u) -> %p", (unsigned)count, (unsigned)size, block);
@@ -401,7 +589,7 @@ EXPORT(SceLibc, 0xe7ec3d0b, void *, vita_calloc, size_t count, size_t size)
 
 EXPORT(SceLibc, 0x006b54ba, void *, vita_realloc, void *block, size_t size)
 {
-    void *result = realloc(block, size);
+    void *result = guest_heap_resize(block, size);
 
     if (trace_alloc())
         LOG("realloc(%p, %u) -> %p", block, (unsigned)size, result);
@@ -414,43 +602,49 @@ EXPORT(SceLibc, 0x5b9bb802, void, vita_free, void *block)
     if (trace_alloc())
         LOG("free(%p)", block);
 
-    free(block);
+    guest_heap_release(block);
 }
 
 /*
  * C++ allocation operators. Native C++ titles import these from SceLibstdcxx;
- * leaving them unresolved makes every `new` return NULL. Pair them with the
- * same host allocator as malloc/free.
+ * leaving them unresolved makes every `new` return NULL. They share the guest
+ * heap with malloc/free so `new` and `malloc` produce the same kind of block.
+ *
+ * The C names must not be the mangled ones: `_Znwj` is `operator new` for the
+ * host's own C++ too, and defining it here interposed on libc++abi, so every
+ * host `std::string` was allocated out of the guest heap (and a guest heap that
+ * allocates its own arena through SceSysmem, which allocates strings, recursed
+ * into itself). Only the export table maps the NID to the address; the symbol
+ * name is irrelevant to guests.
  */
-EXPORT(SceLibstdcxx, 0xf99ed5ac, void *, _Znwj, size_t size)
+EXPORT(SceLibstdcxx, 0xf99ed5ac, void *, vita_operator_new, size_t size)
 {
-    return malloc(size ? size : 1);
+    return guest_heap_alloc(size, 0);
 }
 
-EXPORT(SceLibstdcxx, 0xe7fb2bf4, void *, _Znaj, size_t size)
+EXPORT(SceLibstdcxx, 0xe7fb2bf4, void *, vita_operator_new_array, size_t size)
 {
-    return malloc(size ? size : 1);
+    return guest_heap_alloc(size, 0);
 }
 
-EXPORT(SceLibstdcxx, 0x72293931, void, _ZdlPv, void *block)
+EXPORT(SceLibstdcxx, 0x72293931, void, vita_operator_delete, void *block)
 {
-    free(block);
+    guest_heap_release(block);
 }
 
-EXPORT(SceLibstdcxx, 0x91b0dc47, void, _ZdaPv, void *block)
+EXPORT(SceLibstdcxx, 0x91b0dc47, void, vita_operator_delete_array, void *block)
 {
-    free(block);
+    guest_heap_release(block);
 }
 
 EXPORT(SceLibc, 0xa9363e6b, void *, vita_memalign, size_t alignment, size_t size)
 {
-    void *block = NULL;
+    void *block;
 
-    if (alignment < sizeof(void *))
-        alignment = sizeof(void *);
+    if (alignment < GUEST_HEAP_MALLOC_ALIGN)
+        alignment = GUEST_HEAP_MALLOC_ALIGN;
 
-    if (posix_memalign(&block, alignment, size) != 0)
-        block = NULL;
+    block = guest_heap_alloc(size, alignment);
 
     if (trace_alloc())
         LOG("memalign(%u, %u) -> %p", (unsigned)alignment, (unsigned)size, block);
