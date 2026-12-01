@@ -41,6 +41,38 @@ static bool g_trophy_dialog_done;
 static int g_trophy_dialog_result;
 static uint64_t g_trophy_start_ns;
 
+/*
+ * The network check dialog is a system UI: firmware puts up "checking the
+ * network", finishes it, and the title continues. Titles poll it before their
+ * first scene, so an unresolved GetStatus - a negative error rather than
+ * SCE_COMMON_DIALOG_STATUS_FINISHED - leaves them polling on a black screen
+ * forever. Thomas Was Alone (PCSE00258) does exactly that, once per frame.
+ */
+static bool g_netcheck_active;
+static bool g_netcheck_done;
+static int g_netcheck_result;
+static uint64_t g_netcheck_start_ns;
+
+static uint64_t netcheck_delay_ns(void)
+{
+    static long ms = -1;
+
+    if (ms < 0)
+        ms = vita2native_env_int("VITA2NATIVE_NETCHECK_DIALOG_MS", 0);
+    if (ms <= 0)
+        return 0;
+    return (uint64_t)ms * 1000000ull;
+}
+
+static void netcheck_update_done(void)
+{
+    if (g_netcheck_active && !g_netcheck_done &&
+        host_monotonic_ns() - g_netcheck_start_ns >= netcheck_delay_ns()) {
+        g_netcheck_done = true;
+        g_netcheck_result = SCE_COMMON_DIALOG_RESULT_OK;
+    }
+}
+
 static bool g_ime_active;
 static bool g_ime_done;
 static SceWChar16 *g_ime_buffer;
@@ -160,6 +192,7 @@ EXPORT(SceCommonDialog, 0x90530F2F, int, sceCommonDialogUpdate, const SceCommonD
     msg_update_done();
     ime_update_done();
     trophy_update_done();
+    netcheck_update_done();
 
     return 0;
 }
@@ -257,6 +290,71 @@ EXPORT(SceCommonDialog, 0xA81082DD, int, sceNpTrophySetupDialogTerm, void)
     g_trophy_dialog_active = false;
     g_trophy_dialog_done = false;
     g_trophy_dialog_result = SCE_COMMON_DIALOG_RESULT_OK;
+    return 0;
+}
+
+EXPORT(SceCommonDialog, 0xA38A4A0D, int, sceNetCheckDialogInit, const void *param)
+{
+    (void)param;
+
+    if ((g_msg_dialog_active && !g_msg_dialog_done) || (g_ime_active && !g_ime_done) ||
+        (g_trophy_dialog_active && !g_trophy_dialog_done) || g_netcheck_active)
+        return SCE_COMMON_DIALOG_ERROR_BUSY;
+
+    g_netcheck_active = true;
+    g_netcheck_done = false;
+    g_netcheck_result = SCE_COMMON_DIALOG_RESULT_OK;
+    g_netcheck_start_ns = host_monotonic_ns();
+
+    return 0;
+}
+
+EXPORT(SceCommonDialog, 0x8027292A, int, sceNetCheckDialogGetStatus, void)
+{
+    netcheck_update_done();
+
+    if (!g_netcheck_active)
+        return SCE_COMMON_DIALOG_STATUS_NONE;
+    return g_netcheck_done ? SCE_COMMON_DIALOG_STATUS_FINISHED : SCE_COMMON_DIALOG_STATUS_RUNNING;
+}
+
+/* SceNetCheckDialogResult: { SceInt32 result; SceBool psnModeSucceeded; ... }. */
+EXPORT(SceCommonDialog, 0xB05FCE9E, int, sceNetCheckDialogGetResult, void *result)
+{
+    netcheck_update_done();
+
+    if (!g_netcheck_active || !g_netcheck_done)
+        return SCE_COMMON_DIALOG_ERROR_NOT_FINISHED;
+
+    if (result) {
+        memset(result, 0, 132);
+        ((int *)result)[0] = g_netcheck_result;
+        ((int *)result)[1] = 0; /* psnModeSucceeded: this host has no PSN */
+    }
+
+    return 0;
+}
+
+EXPORT(SceCommonDialog, 0x2D8EDF09, int, sceNetCheckDialogAbort, void)
+{
+    if (!g_netcheck_active)
+        return SCE_COMMON_DIALOG_ERROR_NOT_IN_USE;
+
+    g_netcheck_done = true;
+    g_netcheck_result = SCE_COMMON_DIALOG_RESULT_ABORTED;
+    return 0;
+}
+
+EXPORT(SceCommonDialog, 0x8BE51C15, int, sceNetCheckDialogTerm, void)
+{
+    if (!g_netcheck_active)
+        return SCE_COMMON_DIALOG_ERROR_NOT_IN_USE;
+    if (!g_netcheck_done)
+        return SCE_COMMON_DIALOG_ERROR_NOT_FINISHED;
+
+    g_netcheck_active = false;
+    g_netcheck_done = false;
+    g_netcheck_result = SCE_COMMON_DIALOG_RESULT_OK;
     return 0;
 }
 
