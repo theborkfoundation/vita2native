@@ -1,6 +1,7 @@
 #ifndef LOAD_H
 #define LOAD_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "jit.h"
@@ -46,6 +47,20 @@ typedef struct {
 } LoadedModuleInfo;
 
 int load_file(Jit *jit, const char *filename, void **entry);
+
+/*
+ * Guest thread-local storage.
+ *
+ * A module that uses `__thread` reaches its variables through __tls_get_addr
+ * and a {module, offset} pair that the dynamic loader is supposed to fill in.
+ * Sony's loader assigns the module half at load time; this one has no
+ * relocation for it (the pairs arrive as {0xFFFFFFFF, offset}), and every
+ * module then landed in the same zeroed block. The block an access belongs to
+ * is the module the pair itself lives in, so an address lookup identifies it
+ * without patching guest memory.
+ */
+int load_tls_module_for_address(uintptr_t address);
+bool load_tls_module_info(int module, const void **init, uint32_t *filesz, uint32_t *memsz);
 int load_file_info(Jit *jit, const char *filename, void **entry, LoadedModuleInfo *info);
 
 /*

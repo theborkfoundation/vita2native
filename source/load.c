@@ -1,5 +1,6 @@
 #include <miniz/miniz.h>
 #include <psp2/kernel/error.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -14,6 +15,7 @@
 #include "module.h"
 #include "sce-elf.h"
 #include "self.h"
+#include "modules/SceLibc.h"
 #include "settings.h"
 #include "util.h"
 
@@ -219,6 +221,36 @@ static int elf_get_sce_module_info(Elf32_Addr e_entry, const segment_info_t *seg
     *mod_info = (sce_module_info_raw *)((char *)segments[index].src_data + offset);
 
     return index;
+}
+
+/* --- guest thread-local storage --------------------------------------- */
+
+/*
+ * Each loaded module's TLS block and address range are kept where the guest's
+ * __tls_get_addr implementation lives: the access pair is a static of the
+ * module that performs it, and that address is what tells which block it is.
+ */
+static void load_tls_register(LoadedModuleInfo *info)
+{
+    uintptr_t lo[LOAD_MAX_SEGMENTS];
+    uintptr_t hi[LOAD_MAX_SEGMENTS];
+    int count = 0;
+
+    if (!info)
+        return;
+
+    for (int i = 0; i < info->num_segments && count < LOAD_MAX_SEGMENTS; i++) {
+        const LoadedSegment *segment = &info->segments[i];
+
+        if (!segment->vaddr || !segment->memsz)
+            continue;
+        lo[count] = (uintptr_t)segment->vaddr;
+        hi[count] = (uintptr_t)segment->vaddr + segment->memsz;
+        count++;
+    }
+
+    SceLibc_register_tls_module(info->tls_init, info->tls_filesz, info->tls_memsz, lo, hi,
+                                count);
 }
 
 int load_file(Jit *jit, const char *filename, void **entry)
@@ -837,6 +869,7 @@ segments_ready:
         info->code_rx = (void *)code_rx_addr;
         info->code_rw = (void *)code_rw_addr;
         info->data_addr = (void *)data_addr;
+        load_tls_register(info);
     }
 
     /* VITA2NATIVE_DEBUG_DUMP_MAIN_DATA=<path> writes the main image's data segment. */

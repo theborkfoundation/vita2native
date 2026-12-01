@@ -33,6 +33,7 @@
 #include "host_psarc.h"
 #include "log.h"
 #include "module.h"
+#include "modules/SceLibc.h"
 #include "modules/SceSysmem.h"
 #include "mspace.h"
 #include "settings.h"
@@ -87,50 +88,162 @@ EXPORT(SceLibc, 0x9e248b76, int *, _sceLibcErrnoLoc, void)
 }
 
 #define MAX_TLS_MODULES 32
-#define TLS_BLOCK_SIZE 4096
+#define TLS_SEGMENTS 4
 
-/* One TLS area per guest thread. Sharing a single block across threads makes
-   every thread read the same __thread variables, which breaks titles that keep
-   per-thread state there (IL2CPP's "is this thread attached?" flag, for one). */
-static _Thread_local uint8_t *t_tls_blocks[MAX_TLS_MODULES];
-
-static uint8_t *tls_block(uint32_t module)
-{
-    if (module >= MAX_TLS_MODULES)
-        return NULL;
-
-    if (!t_tls_blocks[module]) {
-        t_tls_blocks[module] = calloc(1, TLS_BLOCK_SIZE);
-        if (!t_tls_blocks[module])
-            return NULL;
-    }
-
-    return t_tls_blocks[module];
-}
-
+/*
+ * Guest thread-local storage.
+ *
+ * A module that uses `__thread` reaches its variables through __tls_get_addr
+ * and a {module, offset} pair the dynamic loader is meant to fill in. This
+ * loader has no relocation for the module half - the pairs arrive as
+ * {0xFFFFFFFF, offset} - so the module half is resolved from the pair's own
+ * address, which lies in the module that performs the access. Everything else
+ * (block per module per thread, the module's initialised data at its start)
+ * is what a real loader would have done at load time.
+ */
 typedef struct {
     uint32_t module;
     uint32_t offset;
 } SceTlsIndex;
 
+typedef struct {
+    const void *init;
+    uint32_t filesz;
+    uint32_t memsz;
+    uintptr_t lo[TLS_SEGMENTS];
+    uintptr_t hi[TLS_SEGMENTS];
+    int segments;
+} TlsModule;
+
+static TlsModule g_tls_modules[MAX_TLS_MODULES];
+static int g_tls_module_count;
+static pthread_mutex_t g_tls_modules_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* One TLS area per guest thread and module: sharing a block across threads
+   makes every thread read the same __thread variables, which breaks titles
+   that keep per-thread state there (IL2CPP's "is this thread attached?" flag,
+   for one), and sharing one across modules makes their variables alias. */
+static _Thread_local uint8_t *t_tls_blocks[MAX_TLS_MODULES];
+static _Thread_local uint32_t t_tls_sizes[MAX_TLS_MODULES];
+
+void SceLibc_register_tls_module(const void *init, uint32_t filesz, uint32_t memsz,
+                                 const uintptr_t *lo, const uintptr_t *hi, int count)
+{
+    TlsModule *module;
+
+    pthread_mutex_lock(&g_tls_modules_lock);
+    if (g_tls_module_count >= MAX_TLS_MODULES) {
+        pthread_mutex_unlock(&g_tls_modules_lock);
+        LOG("SceLibc: TLS module table is full, a module will share block %d",
+            MAX_TLS_MODULES - 1);
+        return;
+    }
+
+    module = &g_tls_modules[g_tls_module_count++];
+    module->init = init;
+    module->filesz = filesz;
+    module->memsz = memsz;
+    module->segments = count < TLS_SEGMENTS ? count : TLS_SEGMENTS;
+    for (int i = 0; i < module->segments; i++) {
+        module->lo[i] = lo[i];
+        module->hi[i] = hi[i];
+    }
+    pthread_mutex_unlock(&g_tls_modules_lock);
+
+    LOG("SceLibc: TLS module %d registered (init %p, filesz 0x%x, memsz 0x%x)",
+        g_tls_module_count - 1, init, filesz, memsz);
+}
+
+static int tls_module_for_address(uintptr_t address)
+{
+    int found = -1;
+
+    pthread_mutex_lock(&g_tls_modules_lock);
+    for (int i = 0; i < g_tls_module_count && found < 0; i++) {
+        for (int j = 0; j < g_tls_modules[i].segments; j++) {
+            if (address >= g_tls_modules[i].lo[j] && address < g_tls_modules[i].hi[j]) {
+                found = i;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_tls_modules_lock);
+
+    return found;
+}
+
+static uint8_t *tls_block(int module, uint32_t offset)
+{
+    uint32_t needed;
+    uint8_t *block;
+
+    if (module < 0 || module >= g_tls_module_count)
+        return NULL;
+
+    /* The block holds the module's TLS variables; an access past the size the
+       module declares means the size is wrong, so cover the access rather than
+       write outside the block. */
+    needed = g_tls_modules[module].memsz;
+    if (needed < offset + sizeof(uint32_t))
+        needed = offset + sizeof(uint32_t);
+    if (needed < 16)
+        needed = 16;
+
+    block = t_tls_blocks[module];
+    if (block && t_tls_sizes[module] < needed) {
+        uint8_t *grown = realloc(block, needed);
+
+        if (!grown)
+            return block;
+        memset(grown + t_tls_sizes[module], 0, needed - t_tls_sizes[module]);
+        t_tls_blocks[module] = grown;
+        t_tls_sizes[module] = needed;
+        return grown;
+    }
+    if (block)
+        return block;
+
+    /* The kernel gives a thread one block per module; start it with the
+       module's initialised TLS data, as a loader does. */
+    block = calloc(1, needed);
+    if (!block)
+        return NULL;
+
+    if (g_tls_modules[module].init && g_tls_modules[module].filesz)
+        memcpy(block, g_tls_modules[module].init,
+               g_tls_modules[module].filesz > needed ? needed : g_tls_modules[module].filesz);
+
+    t_tls_blocks[module] = block;
+    t_tls_sizes[module] = needed;
+
+    return block;
+}
+
 EXPORT(SceLibc, 0xbc529b7b, void *, vita_tls_get_addr, SceTlsIndex * index)
 {
     uint8_t *block;
+    int module;
 
     if (!index)
         return NULL;
 
-    /*
-     * Guest modules index their TLS area with whatever identifier the loader
-     * handed out. Titles link against a fixed table, so the index can exceed
-     * our slot count; fold it instead of returning NULL (callers dereference
-     * the result unconditionally).
-     */
-    block = tls_block(index->module % MAX_TLS_MODULES);
-    if (!block)
-        return NULL;
+    module = tls_module_for_address((uintptr_t)index);
+    if (module < 0) {
+        /* Nothing registered that far out: fold the caller's own index into
+           the table rather than fail an access the guest will dereference. */
+        module = (int)(index->module % MAX_TLS_MODULES);
+        if (module < 0)
+            module += MAX_TLS_MODULES;
+    }
 
-    return block + (index->offset % TLS_BLOCK_SIZE);
+    block = tls_block(module, index->offset);
+    if (!block) {
+        static _Thread_local uint8_t fallback[4096];
+
+        return fallback + (index->offset % sizeof(fallback));
+    }
+
+    return block + index->offset;
 }
 
 EXPORT(SceLibc, 0x54f87eac, int, _sceLdTlsRegisterModuleInfo, void *info)
