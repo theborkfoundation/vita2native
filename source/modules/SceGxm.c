@@ -485,6 +485,8 @@ typedef struct SceGxmRenderTarget {
     bool ds_gl_valid;
     bool ds_sampled;
     bool ds_cpu_read;
+    /* Set once the title loads depth back: the resolved copy is then live. */
+    bool ds_load_seen;
 
     /*
      * Guest colour surface last bound to this target. When a texture is created
@@ -5828,17 +5830,42 @@ static void gxm_ds_store_surface(SceGxmRenderTarget *rt,
     free(stencil_read);
 }
 
-static void gxm_resolve_render_target(SceGxmRenderTarget *rt)
+/*
+ * Whether the resolved copy of depth and stencil is live after this scene.
+ *
+ * The multisampled framebuffer stays authoritative for drawing, so the copy in
+ * the linear one is only read back by two paths: a begin-scene load (depth
+ * carried across scenes) and a depth store to guest memory. Titles that do
+ * neither - the 2D ones, which never look at depth again - were paying for the
+ * depth and stencil halves of the resolve every scene for nothing.
+ */
+static bool gxm_ds_needs_resolve(const SceGxmContext *context, const SceGxmRenderTarget *rt)
 {
+    const SceGxmDepthStencilSurface *surface = context->ds_store_surface;
+
+    if (rt->ds_load_seen || rt->ds_sampled)
+        return true;
+    if (!surface || gxm_ds_surface_is_disabled(surface))
+        return false;
+
+    /* The store reads the resolved depth, so it has to be there. */
+    return (surface->zlsControl & SCE_GXM_DEPTH_STENCIL_ZLS_CTRL_FORCE_STORE_BIT) != 0;
+}
+
+static void gxm_resolve_render_target(SceGxmRenderTarget *rt, bool depth)
+{
+    GLbitfield mask = GL_COLOR_BUFFER_BIT;
+
     if (!rt->samples || !rt->msaa_fbo)
         return;
+
+    if (depth)
+        mask |= GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
 
     g_gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->msaa_fbo);
     g_gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->fbo);
     g_gl->glBlitFramebuffer(0, 0, (GLint)rt->render_width, (GLint)rt->render_height, 0, 0,
-                            (GLint)rt->render_width, (GLint)rt->render_height,
-                            GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
-                            GL_NEAREST);
+                            (GLint)rt->render_width, (GLint)rt->render_height, mask, GL_NEAREST);
     g_gl->glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
 }
 
@@ -6025,6 +6052,8 @@ EXPORT(SceGxm, 0x8734FF4E, int, sceGxmBeginScene, SceGxmContext *context, unsign
         }
 
         if (gxm_ds_load_surface((SceGxmRenderTarget *)renderTarget, context->ds_surface)) {
+            /* From here on the resolved depth is live: keep producing it. */
+            ((SceGxmRenderTarget *)renderTarget)->ds_load_seen = true;
             gxm_blit_depth_stencil_to_msaa((SceGxmRenderTarget *)renderTarget);
         } else {
             float bg_depth = 1.0f;
@@ -6498,7 +6527,9 @@ EXPORT(SceGxm, 0xFE300E2F, int, sceGxmEndScene, SceGxmContext *context,
     {
         uint64_t start = gxm_time_ns();
 
-        gxm_resolve_render_target((SceGxmRenderTarget *)context->render_target);
+        gxm_resolve_render_target((SceGxmRenderTarget *)context->render_target,
+                                  gxm_ds_needs_resolve(context,
+                                                       (SceGxmRenderTarget *)context->render_target));
         t_resolve = gxm_time_ns() - start;
     }
     g_gl->glBindFramebuffer(GL_FRAMEBUFFER, context->render_target->fbo);
