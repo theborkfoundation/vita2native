@@ -216,13 +216,7 @@ bool read_bool_setting(const toml::table &root, const char *key, const char *ali
     return fallback;
 }
 
-/*
- * [settings] msaa = "auto" | "on" | "off".
- *
- * Two older spellings exist in the wild and are honoured: `disable_msaa = true`
- * from when the row was a switch (true is "off", false is "auto"), and
- * `msaa = true/false` from the first version of the key.
- */
+/* [settings] msaa = "auto" | "on" | "off"; anything else is auto. */
 MsaaMode read_msaa_setting(const toml::table &root)
 {
     auto lookup = [&](const char *name) -> const toml::node * {
@@ -237,24 +231,20 @@ MsaaMode read_msaa_setting(const toml::table &root)
         return root.get(name);
     };
 
-    if (const toml::node *node = lookup("msaa")) {
-        if (auto text = node->value<std::string>()) {
-            if (strcasecmp(text->c_str(), "on") == 0)
-                return MsaaMode::On;
-            if (strcasecmp(text->c_str(), "off") == 0)
-                return MsaaMode::Off;
-            return MsaaMode::Auto;
-        }
-        if (auto flag = node->value<bool>())
-            return *flag ? MsaaMode::On : MsaaMode::Auto;
-    }
+    const toml::node *node = lookup("msaa");
+    if (!node)
+        return MsaaMode::Auto;
 
-    if (const toml::node *node = lookup("disable_msaa")) {
-        if (auto flag = node->value<bool>())
-            return *flag ? MsaaMode::Off : MsaaMode::Auto;
-        if (auto number = node->value<int64_t>())
-            return *number ? MsaaMode::Off : MsaaMode::Auto;
-    }
+    auto text = node->value<std::string>();
+    if (!text)
+        return MsaaMode::Auto;
+    if (strcasecmp(text->c_str(), "on") == 0)
+        return MsaaMode::On;
+    if (strcasecmp(text->c_str(), "off") == 0)
+        return MsaaMode::Off;
+    if (strcasecmp(text->c_str(), "auto") != 0)
+        fprintf(stderr, "v2n.toml: settings.msaa = \"%s\" is not auto, on or off; using auto\n",
+                text->c_str());
 
     return MsaaMode::Auto;
 }
@@ -527,7 +517,6 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
     settings.insert_or_assign("msaa", msaa_mode_name(entry.settings.msaa));
-    settings.erase("disable_msaa");
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 

@@ -104,8 +104,7 @@ under `[meta]` / `[game]` and `[media]`, plus per-game overrides under
 `"auto"`, `"on"` or `"off"`). `msaa` defaults to `auto`, which launches the
 title with nothing set and lets the loader decide from the GPU, where a scene
 that is fill-rate bound gets no multisampling; `on` and `off` pass
-`VITA2NATIVE_GFX_MSAA=on`/`off` and force the question either way. The older
-`disable_msaa` boolean is still read (`true` is `off`). Image fields
+`VITA2NATIVE_GFX_MSAA=on`/`off` and force the question either way. Image fields
 accept glob patterns (`*`, `?`, `**`) relative to the title directory.
 `loader` is retained for launching titles from Game Info (currently a placeholder). The optional logo replaces the built-in mark on the splash and
 header, retaining its aspect ratio. If it cannot be loaded, the launcher shows a
