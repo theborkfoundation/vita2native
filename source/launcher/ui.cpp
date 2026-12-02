@@ -1205,7 +1205,7 @@ void create_ui_tree()
         static constexpr const char *kSubtitles[State::game_setting_count] = {
             "Skip rendering frames when below 60 Hz to keep game speed",
             "Render scenes at display resolution before upscaling",
-            "Render without multisampling when a scene is fill-rate bound",
+            "Force off; left alone the loader decides from the GPU",
         };
         for (int i = 0; i < State::game_setting_count; ++i) {
             auto &row = ui_objs.settings_rows[i];
