@@ -631,16 +631,6 @@ static SceGxmRenderTarget *gxm_ds_alias_find(const void *data, uint32_t width, u
     return NULL;
 }
 
-/* Diagnostic: render without multisampling to size up its GPU cost. */
-static int gxm_no_msaa(void)
-{
-    static int enabled = -1;
-
-    if (enabled < 0)
-        enabled = vita2native_env_flag("VITA2NATIVE_GFX_NO_MSAA");
-    return enabled;
-}
-
 /* A guest transfer writing the depth memory makes the GL attachment stale. */
 static void gxm_ds_note_write(const void *address)
 {
@@ -729,6 +719,57 @@ struct GxmCommand {
 
 static bool g_gxm_initialized;
 static HostGpuDevice g_device;
+
+/*
+ * Multisampling follows the renderer unless a title's owner says otherwise.
+ *
+ * 4x MSAA costs fill rate and nothing else: on the small mobile GPUs these
+ * titles run on it is three times the frame - Thomas Was Alone goes 17.9 to
+ * 60 fps without it - and on a software rasteriser it is four times the fill
+ * work. Asking for fewer samples is not an escape: Panfrost charges for its 4x
+ * path whatever the storage request. So the default is on where the GPU can
+ * afford it and off where it cannot, with an override in both directions:
+ * VITA2NATIVE_GFX_NO_MSAA forces it off, VITA2NATIVE_GFX_MSAA forces it on.
+ */
+static bool gxm_gpu_is_fill_limited(const char *renderer)
+{
+    static const char *const taxed[] = {
+        "Mali-G31", "Mali-G35", "Mali-400", "Mali-450",
+        "llvmpipe", "softpipe", "swrast", "virpipe",
+    };
+
+    if (!renderer)
+        return false;
+
+    for (size_t i = 0; i < ARRAY_SIZE(taxed); i++) {
+        if (strstr(renderer, taxed[i]))
+            return true;
+    }
+    return false;
+}
+
+static int gxm_no_msaa(void)
+{
+    static int enabled = -1;
+
+    if (enabled >= 0)
+        return enabled;
+
+    if (vita2native_env_flag("VITA2NATIVE_GFX_NO_MSAA")) {
+        enabled = 1;
+    } else if (vita2native_env_flag("VITA2NATIVE_GFX_MSAA")) {
+        enabled = 0;
+    } else {
+        const char *renderer = host_gpu_description(g_device);
+
+        enabled = gxm_gpu_is_fill_limited(renderer);
+        if (enabled)
+            LOG("SceGxm: multisampling off by default on \"%s\" "
+                "(VITA2NATIVE_GFX_MSAA=1 forces it on)", renderer);
+    }
+    return enabled;
+}
+
 static HostGles *g_gl;
 
 /* Last frame that can be presented from the GPU without a readback. */

@@ -39,6 +39,7 @@ static const Setting g_settings[] = {
     FLAG("VITA2NATIVE_GFX_NO_COLOR_ALIAS", "sample colour render targets through guest memory"),
     FLAG("VITA2NATIVE_GFX_NO_FB_FETCH", "disable framebuffer fetch and read the colour back"),
     FLAG("VITA2NATIVE_GFX_NO_MSAA", "render without multisampling"),
+    FLAG("VITA2NATIVE_GFX_MSAA", "force multisampling on (the default follows the GPU)"),
     FLAG("VITA2NATIVE_GFX_NO_RGBA4", "keep RGBA4444 textures on the RGBA8 path"),
     FLAG("VITA2NATIVE_GFX_FORCE_RGBA4", "force RGBA4444 textures onto the GL_RGBA4 path"),
     INT("VITA2NATIVE_GFX_TEXTURE_CACHE_MB", "texture cache budget in MB (default 256)"),
