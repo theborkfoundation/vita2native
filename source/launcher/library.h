@@ -6,18 +6,27 @@
 
 namespace launcher
 {
+/* Multisampling is not a switch: the loader has a default per GPU, and a game
+   may want to override it either way, so the setting is a mode. */
+enum class MsaaMode {
+    Auto, /* the loader decides from the renderer */
+    On,   /* what the guest asked for, whatever the GPU */
+    Off,  /* no multisampled framebuffer */
+};
+
+const char *msaa_mode_name(MsaaMode mode);
+MsaaMode msaa_mode_next(MsaaMode mode, bool forward);
+
 struct GameSettings {
     bool auto_frame_skip = false;
     bool auto_render_scale = false;
-    /* Off by default, like the other switches: multisampling is what the
-       hardware does, and only fill-rate bound scenes on a small GPU want it
-       gone. */
-    bool disable_msaa = false;
+    MsaaMode msaa = MsaaMode::Auto;
 
     /* The settings screen edits these by index, and the rows, the saved keys
        and the launch flags have to stay in the same order. */
     static constexpr int count = 3;
 
+    /* Index 0 and 1 are switches; 2 is the MSAA mode and has no bool. */
     bool value_at(int index) const;
     bool *field_at(int index);
 };

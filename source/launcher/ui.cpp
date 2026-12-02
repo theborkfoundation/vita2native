@@ -153,6 +153,10 @@ struct GameSettingRow {
     lv_obj_t *subtitle = nullptr;
     lv_obj_t *switch_track = nullptr;
     lv_obj_t *switch_thumb = nullptr;
+    /* The MSAA row is a mode, drawn as a pill that cycles Auto/On/Off where
+       the other rows put their switch. */
+    lv_obj_t *mode_pill = nullptr;
+    lv_obj_t *mode_label = nullptr;
     lv_obj_t *border = nullptr;
 };
 
@@ -1200,12 +1204,12 @@ void create_ui_tree()
         static constexpr const char *kTitles[State::game_setting_count] = {
             "Auto frame skip",
             "Auto render scaling",
-            "Disable MSAA",
+            "MSAA",
         };
         static constexpr const char *kSubtitles[State::game_setting_count] = {
             "Skip rendering frames when below 60 Hz to keep game speed",
             "Render scenes at display resolution before upscaling",
-            "Force off; left alone the loader decides from the GPU",
+            "Multisampling: Auto follows the GPU, On and Off force it",
         };
         for (int i = 0; i < State::game_setting_count; ++i) {
             auto &row = ui_objs.settings_rows[i];
@@ -1216,9 +1220,17 @@ void create_ui_tree()
                                    rgb(245, 250, 251), 460);
             row.subtitle = make_label(row.root, 20, 44, kSubtitles[i], fonts.reg_14,
                                       rgb(164, 188, 196), 470);
-            row.switch_track = make_box(row.root, 514, 25, 56, 30, rgb(42, 66, 80), 255, 15);
-            row.switch_thumb =
-                make_box(row.switch_track, 4, 4, 22, 22, rgb(199, 218, 224), 255, 11);
+            if (i == 2) {
+                row.mode_pill =
+                    make_box(row.root, 470, 25, 100, 30, rgb(42, 66, 80), 255, 15);
+                row.mode_label = make_centered_label(row.mode_pill, "Auto", fonts.bold_14,
+                                                     rgb(225, 237, 239));
+            } else {
+                row.switch_track =
+                    make_box(row.root, 514, 25, 56, 30, rgb(42, 66, 80), 255, 15);
+                row.switch_thumb =
+                    make_box(row.switch_track, 4, 4, 22, 22, rgb(199, 218, 224), 255, 11);
+            }
             row.border = make_box(row.root, 0, 0, 590, settings_row_height, rgb(0, 0, 0),
                                   LV_OPA_TRANSP, 7);
             lv_obj_set_style_border_width(row.border, sc_border(1), 0);
@@ -2062,18 +2074,41 @@ void sync_game_settings(const State &a, Uint32 now)
 
         if (changed) {
             const bool focused = (a.game_settings_focus == i);
-            const bool enabled = game.settings.value_at(i);
+
             lv_obj_set_style_bg_color(row.root, focused ? rgb(30, 50, 63) : rgb(24, 40, 51), 0);
             lv_obj_set_style_border_color(row.border,
                                           focused ? rgb(248, 252, 255) : rgb(255, 255, 255), 0);
             lv_obj_set_style_border_opa(row.border, focused ? 255 : 55, 0);
             lv_obj_set_style_border_width(row.border, sc_border(focused ? 2 : 1), 0);
 
-            lv_obj_set_style_bg_color(row.switch_track,
-                                      enabled ? rgb(45, 212, 191) : rgb(42, 66, 80), 0);
-            lv_obj_set_style_bg_color(row.switch_thumb,
-                                      enabled ? rgb(255, 255, 255) : rgb(199, 218, 224), 0);
-            set_pos_if_changed(row.switch_thumb, sc(enabled ? 30.0f : 4.0f), sc(4.0f));
+            if (row.mode_pill) {
+                const MsaaMode mode = game.settings.msaa;
+                static constexpr const char *kModeText[] = { "Auto", "On", "Off" };
+                lv_color_t fill = rgb(42, 66, 80);
+
+                if (mode == MsaaMode::On)
+                    fill = rgb(45, 212, 191);
+                else if (mode == MsaaMode::Off)
+                    fill = rgb(28, 45, 56);
+
+                lv_obj_set_style_bg_color(row.mode_pill, fill, 0);
+                lv_obj_set_style_border_color(row.mode_pill,
+                                              focused ? rgb(248, 252, 255) : rgb(140, 173, 184), 0);
+                lv_obj_set_style_border_opa(row.mode_pill, focused ? 200 : 90, 0);
+                lv_obj_set_style_border_width(row.mode_pill, sc_border(1), 0);
+                lv_label_set_text(row.mode_label, kModeText[static_cast<int>(mode)]);
+                lv_obj_set_style_text_color(
+                    row.mode_label,
+                    mode == MsaaMode::On ? rgb(7, 34, 31) : rgb(225, 237, 239), 0);
+            } else {
+                const bool enabled = game.settings.value_at(i);
+
+                lv_obj_set_style_bg_color(row.switch_track,
+                                          enabled ? rgb(45, 212, 191) : rgb(42, 66, 80), 0);
+                lv_obj_set_style_bg_color(row.switch_thumb,
+                                          enabled ? rgb(255, 255, 255) : rgb(199, 218, 224), 0);
+                set_pos_if_changed(row.switch_thumb, sc(enabled ? 30.0f : 4.0f), sc(4.0f));
+            }
         }
     }
 

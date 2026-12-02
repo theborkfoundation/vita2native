@@ -136,6 +136,26 @@ void State::set_game_setting(int index, std::optional<bool> value)
     if (info_game < 0 || info_game >= static_cast<int>(games.size()))
         return;
     auto &game = games[info_game];
+    std::string err;
+
+    /* The MSAA row is a mode pill: Select and Right step forward, Left steps
+       back, and the value is saved either way. */
+    if (index == 2) {
+        const MsaaMode prev = game.settings.msaa;
+        const MsaaMode next = msaa_mode_next(prev, value.value_or(true));
+
+        if (next == prev)
+            return;
+        game.settings.msaa = next;
+        if (!save_game_settings(game, err)) {
+            game.settings.msaa = prev;
+            show_toast(err.empty() ? "Could not save game settings." : err, ToastKind::Error);
+            return;
+        }
+        ++settings_revision;
+        return;
+    }
+
     bool *field = game.settings.field_at(index);
     if (!field)
         return;
@@ -146,7 +166,6 @@ void State::set_game_setting(int index, std::optional<bool> value)
 
     const bool prev = *field;
     *field = next;
-    std::string err;
     if (!save_game_settings(game, err)) {
         *field = prev;
         show_toast(err.empty() ? "Could not save game settings." : err, ToastKind::Error);

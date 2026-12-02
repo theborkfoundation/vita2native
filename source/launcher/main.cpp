@@ -91,6 +91,26 @@ void configure_snapshot(State &state)
         state.open_game_info(0, Screen::Home);
         state.open_game_settings();
     }
+    /*
+     * The mode pill cannot be driven without a keyboard, so the snapshot can
+     * step it the way Select does: each step cycles Auto -> On -> Off and saves
+     * v2n.toml, which is the part worth checking.
+     */
+    if (screen && strcmp(screen, "game-settings-msaa") == 0 && !state.games.empty()) {
+        const char *steps = getenv("V2N_LAUNCHER_MSAA_STEPS");
+        const int count = steps && *steps ? atoi(steps) : 1;
+
+        state.open_game_info(0, Screen::Home);
+        state.open_game_settings();
+        state.game_settings_focus = 2;
+        for (int i = 0; i < count; i++)
+            state.set_game_setting(2, std::nullopt);
+    }
+    /* And the launch flag: Select on Play is the only way to reach it. */
+    if (screen && strcmp(screen, "game-info-launch") == 0 && !state.games.empty()) {
+        state.open_game_info(0, Screen::Home);
+        state.action(Action::Select);
+    }
     if (screen && strcmp(screen, "game-info-toast") == 0 && !state.games.empty()) {
         state.open_game_info(0, Screen::Home);
         const char *kind = getenv("V2N_LAUNCHER_TOAST_KIND");
@@ -297,8 +317,9 @@ int main(int, char **)
                 setenv("VITA2NATIVE_VIDEO_FRAME_SKIP", "auto", 1);
             if (launch->settings.auto_render_scale)
                 setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
-            if (launch->settings.disable_msaa)
-                setenv("VITA2NATIVE_GFX_MSAA", "off", 1);
+            /* Auto sets nothing: the loader picks from the renderer. */
+            if (launch->settings.msaa != MsaaMode::Auto)
+                setenv("VITA2NATIVE_GFX_MSAA", msaa_mode_name(launch->settings.msaa), 1);
             execve(loader.c_str(), args, environ);
             fprintf(stderr, "Failed to launch %s: %s\n", loader.c_str(), strerror(errno));
             _exit(127);

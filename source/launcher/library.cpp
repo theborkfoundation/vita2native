@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -215,6 +216,49 @@ bool read_bool_setting(const toml::table &root, const char *key, const char *ali
     return fallback;
 }
 
+/*
+ * [settings] msaa = "auto" | "on" | "off".
+ *
+ * Two older spellings exist in the wild and are honoured: `disable_msaa = true`
+ * from when the row was a switch (true is "off", false is "auto"), and
+ * `msaa = true/false` from the first version of the key.
+ */
+MsaaMode read_msaa_setting(const toml::table &root)
+{
+    auto lookup = [&](const char *name) -> const toml::node * {
+        if (const auto *t = root.get_as<toml::table>("settings")) {
+            if (const auto *n = t->get(name))
+                return n;
+        }
+        if (const auto *t = root.get_as<toml::table>("game")) {
+            if (const auto *n = t->get(name))
+                return n;
+        }
+        return root.get(name);
+    };
+
+    if (const toml::node *node = lookup("msaa")) {
+        if (auto text = node->value<std::string>()) {
+            if (strcasecmp(text->c_str(), "on") == 0)
+                return MsaaMode::On;
+            if (strcasecmp(text->c_str(), "off") == 0)
+                return MsaaMode::Off;
+            return MsaaMode::Auto;
+        }
+        if (auto flag = node->value<bool>())
+            return *flag ? MsaaMode::On : MsaaMode::Auto;
+    }
+
+    if (const toml::node *node = lookup("disable_msaa")) {
+        if (auto flag = node->value<bool>())
+            return *flag ? MsaaMode::Off : MsaaMode::Auto;
+        if (auto number = node->value<int64_t>())
+            return *number ? MsaaMode::Off : MsaaMode::Auto;
+    }
+
+    return MsaaMode::Auto;
+}
+
 void append_media_field(const fs::path &game_dir, const toml::node *node,
                         std::vector<fs::path> &dest)
 {
@@ -345,7 +389,7 @@ void load_metadata(GameEntry &entry)
             read_bool_setting(root, "auto_frame_skip", "auto_frameskip");
         entry.settings.auto_render_scale =
             read_bool_setting(root, "auto_render_scale", "auto_render_scaling");
-        entry.settings.disable_msaa = read_bool_setting(root, "disable_msaa", nullptr);
+        entry.settings.msaa = read_msaa_setting(root);
     } catch (const std::exception &err) {
         fprintf(stderr, "Could not parse %s: %s\n", toml_path.string().c_str(), err.what());
     }
@@ -392,6 +436,34 @@ std::vector<GameEntry> scan_games(const fs::path &games_path)
     return games;
 }
 
+const char *msaa_mode_name(MsaaMode mode)
+{
+    switch (mode) {
+    case MsaaMode::On:
+        return "on";
+    case MsaaMode::Off:
+        return "off";
+    case MsaaMode::Auto:
+    default:
+        return "auto";
+    }
+}
+
+/* The pill cycles Auto -> On -> Off; `forward` walks that order, backwards
+   steps the other way. */
+MsaaMode msaa_mode_next(MsaaMode mode, bool forward)
+{
+    switch (mode) {
+    case MsaaMode::Auto:
+        return forward ? MsaaMode::On : MsaaMode::Off;
+    case MsaaMode::On:
+        return forward ? MsaaMode::Off : MsaaMode::Auto;
+    case MsaaMode::Off:
+    default:
+        return forward ? MsaaMode::Auto : MsaaMode::On;
+    }
+}
+
 bool GameSettings::value_at(int index) const
 {
     switch (index) {
@@ -400,7 +472,8 @@ bool GameSettings::value_at(int index) const
     case 1:
         return auto_render_scale;
     case 2:
-        return disable_msaa;
+        /* The MSAA row is a mode, not a switch. */
+        return msaa != MsaaMode::Off;
     default:
         return false;
     }
@@ -414,7 +487,6 @@ bool *GameSettings::field_at(int index)
     case 1:
         return &auto_render_scale;
     case 2:
-        return &disable_msaa;
     default:
         return nullptr;
     }
@@ -454,7 +526,8 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     auto &settings = *root["settings"].as_table();
     settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
-    settings.insert_or_assign("disable_msaa", entry.settings.disable_msaa);
+    settings.insert_or_assign("msaa", msaa_mode_name(entry.settings.msaa));
+    settings.erase("disable_msaa");
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 
