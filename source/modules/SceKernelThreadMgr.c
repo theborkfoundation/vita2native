@@ -14,6 +14,7 @@
 #include <psp2/kernel/threadmgr/msgpipe.h>
 #include <psp2/kernel/threadmgr/mutex.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <ucontext.h>
@@ -2298,6 +2299,15 @@ static struct {
     int patched;
     unsigned int uid;
     ucontext_t context;
+    /*
+     * The waiter used to poll every 200 us because the hand-off was built
+     * without locks, and it must stay lock-free: the fault arrives in a signal
+     * handler running on a thread that may hold any mutex in the emulator.
+     * A POSIX semaphore is the one synchronisation object that can be posted
+     * from that context (sem_post is async-signal-safe), so the waiter can
+     * block instead of burning a core share.
+     */
+    sem_t wake;
 } g_vm_fault;
 
 static bool g_vm_ready;
@@ -2556,6 +2566,7 @@ bool SceKernelThreadMgr_deliver_fault(void *context, int signal, unsigned long f
     __atomic_store_n(&g_vm_fault.patched, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_vm_fault.resumed, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_vm_fault.pending, 1, __ATOMIC_RELEASE);
+    sem_post(&g_vm_fault.wake);
 
     deadline = host_monotonic_ns() + 5000000000ull;
     while (!__atomic_load_n(&g_vm_fault.resumed, __ATOMIC_ACQUIRE)) {
@@ -2796,8 +2807,15 @@ EXPORT(SceLibKernel, 0x1BECC64C, int, sceKernelWaitExceptionForMono, unsigned in
     }
     __atomic_fetch_add(&g_vm_fault.waiters, 1, __ATOMIC_RELEASE);
 
-    while (!__atomic_load_n(&g_vm_fault.pending, __ATOMIC_ACQUIRE))
-        vm_sleep_us(200);
+    while (!__atomic_load_n(&g_vm_fault.pending, __ATOMIC_ACQUIRE)) {
+        struct timespec deadline;
+
+        /* A timeout only guards against a post that lands before this thread
+           got to wait: the count survives, so the next wait returns at once. */
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += 1;
+        sem_timedwait(&g_vm_fault.wake, &deadline);
+    }
 
     uid = __atomic_load_n(&g_vm_fault.uid, __ATOMIC_ACQUIRE);
     LOG("SceKernelThreadMgr: exception for thread 0x%x handed to the runtime", uid);
@@ -3093,6 +3111,7 @@ int SceKernelThreadMgr_init(void)
 
     g_vm_ready = true;
     g_vm_debug = vita2native_env_flag("VITA2NATIVE_DEBUG_MONO");
+    sem_init(&g_vm_fault.wake, 0, 0);
     {
         struct sigaction capture;
 

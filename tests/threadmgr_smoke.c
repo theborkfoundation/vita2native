@@ -16,6 +16,13 @@
 #include <stdio.h>
 #include <time.h>
 #include <string.h>
+#if defined(__arm__)
+#include <ucontext.h>
+#endif
+
+/* Used by the exception hand-off test below, before the export table. */
+int sceKernelWaitExceptionForMono(unsigned int mode, void *out);
+int sceKernelResumeThreadForVM(SceUID thid);
 
 #include "host.h"
 #include "modules/SceKernelSync.h"
@@ -97,6 +104,30 @@ static int sleep_entry(SceSize args, void *argp)
     (void)args;
     (void)argp;
     sceKernelDelayThread(50 * 1000);
+    return 0;
+}
+
+/*
+ * The exception waiter. It parks in sceKernelWaitExceptionForMono until a
+ * fault is handed over, then does what Mono's exception loop does with it:
+ * reads the faulting thread's id out of the info block and resumes it.
+ */
+static SceUInt32 g_exc_info[6];
+static _Atomic int g_exc_returned;
+
+static int exception_wait_entry(SceSize args, void *argp)
+{
+    int ret;
+
+    (void)args;
+    (void)argp;
+
+    memset(g_exc_info, 0, sizeof(g_exc_info));
+    g_exc_info[0] = 0x18; /* the size word the runtime pre-fills */
+    ret = sceKernelWaitExceptionForMono(0x101, g_exc_info);
+    atomic_store(&g_exc_returned, ret);
+    sceKernelResumeThreadForVM((SceUID)g_exc_info[1]);
+
     return 0;
 }
 
@@ -328,6 +359,42 @@ int main(void)
     }
     REQUIRE(sceKernelResumeThreadForVM(thid) == SCE_KERNEL_ERROR_NOT_SUSPENDED,
             "resuming a running thread was accepted");
+
+#if defined(__arm__)
+    /* --- the Mono exception hand-off ---------------------------------- */
+    {
+        ucontext_t fault;
+        SceUID self;
+        SceUID exc_thid;
+
+        g_exc_returned = -1;
+        exc_thid = sceKernelCreateThread("exception", exception_wait_entry, 100, 64 * 1024, 0, 0,
+                                         NULL);
+        REQUIRE(exc_thid > 0, "could not create the exception thread");
+        REQUIRE(sceKernelStartThread(exc_thid, 0, NULL) == 0,
+                "could not start the exception thread");
+        sceKernelDelayThread(30 * 1000);
+
+        memset(&fault, 0, sizeof(fault));
+        fault.uc_mcontext.arm_pc = 0x81000000; /* inside the guest range */
+        self = SceKernelThreadMgr_get_thread_info()->uid;
+        /*
+         * The wait blocks on a semaphore the fault path posts, so this also
+         * proves the hand-off wakes a parked waiter: a lost wake here deadlocks
+         * every Mono title instead of failing loudly.
+         */
+        REQUIRE(SceKernelThreadMgr_deliver_fault(&fault, 11, 0x154),
+                "the fault was not handed to the waiter");
+        REQUIRE((SceUID)g_exc_info[1] == self,
+                "the runtime was handed the wrong faulting thread id");
+        REQUIRE(atomic_load(&g_exc_returned) == (int)self,
+                "the exception wait did not return the faulting thread id");
+
+        REQUIRE(sceKernelWaitThreadEnd(exc_thid, NULL, NULL) == 0,
+                "waiting for the exception thread failed");
+        REQUIRE(sceKernelDeleteThread(exc_thid) == 0, "could not delete the exception thread");
+    }
+#endif
 
     REQUIRE(sceKernelPMonThreadGetCounter(thid, 0, &counter) == 0, "PMon counter read failed");
     REQUIRE(counter == 0, "the PMon counter was not zeroed");
