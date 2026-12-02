@@ -298,7 +298,7 @@ int main(int, char **)
             if (launch->settings.auto_render_scale)
                 setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
             if (launch->settings.disable_msaa)
-                setenv("VITA2NATIVE_GFX_NO_MSAA", "1", 1);
+                setenv("VITA2NATIVE_GFX_MSAA", "off", 1);
             execve(loader.c_str(), args, environ);
             fprintf(stderr, "Failed to launch %s: %s\n", loader.c_str(), strerror(errno));
             _exit(127);

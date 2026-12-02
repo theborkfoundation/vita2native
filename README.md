@@ -149,8 +149,8 @@ targets, textures, depth/stencil, MSAA and the transfer calls. Multisampling
 follows the GPU: it is skipped by default where 4x costs more than the frame is
 worth (Mali-G31-class parts and software rasterisers), because asking for fewer
 samples is not an option - Panfrost charges for its 4x path regardless.
-`VITA2NATIVE_GFX_MSAA=1` forces it on and `VITA2NATIVE_GFX_NO_MSAA=1` off; the
-launcher sets the second per game. Audio
+`VITA2NATIVE_GFX_MSAA=auto|on|off` overrides it (`auto` follows the GPU, which
+is the default); the launcher sets `off` per game. Audio
 (`SceAudioOut`/`SceAudioIn`, `SceNgs`, ATRAC9/HEVAG/MP3/AAC), `SceNet`/`SceHttp`/
 `SceSsl`, `SceSqlite`, `ScePgf`, `SceTouch`, `SceCommonDialog`, a synthetic
 camera and `SceAvPlayer` are implemented. Encrypted SELF, CELP decoding and

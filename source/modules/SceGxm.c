@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -721,15 +722,19 @@ static bool g_gxm_initialized;
 static HostGpuDevice g_device;
 
 /*
- * Multisampling follows the renderer unless a title's owner says otherwise.
+ * Multisampling follows the renderer unless someone says otherwise.
  *
  * 4x MSAA costs fill rate and nothing else: on the small mobile GPUs these
  * titles run on it is three times the frame - Thomas Was Alone goes 17.9 to
  * 60 fps without it - and on a software rasteriser it is four times the fill
  * work. Asking for fewer samples is not an escape: Panfrost charges for its 4x
  * path whatever the storage request. So the default is on where the GPU can
- * afford it and off where it cannot, with an override in both directions:
- * VITA2NATIVE_GFX_NO_MSAA forces it off, VITA2NATIVE_GFX_MSAA forces it on.
+ * afford it and off where it cannot, and VITA2NATIVE_GFX_MSAA overrides that
+ * one way or the other:
+ *
+ *   auto (default)  follow the renderer
+ *   on              what the guest asked for, whatever the GPU is
+ *   off             no multisampled framebuffer
  */
 static bool gxm_gpu_is_fill_limited(const char *renderer)
 {
@@ -748,26 +753,62 @@ static bool gxm_gpu_is_fill_limited(const char *renderer)
     return false;
 }
 
-static int gxm_no_msaa(void)
+typedef enum {
+    GXM_MSAA_AUTO,
+    GXM_MSAA_ON,
+    GXM_MSAA_OFF,
+} GxmMsaaMode;
+
+static GxmMsaaMode gxm_msaa_mode(void)
 {
-    static int enabled = -1;
+    static int mode = -1;
 
-    if (enabled >= 0)
-        return enabled;
+    if (mode < 0) {
+        const char *value = vita2native_env_str("VITA2NATIVE_GFX_MSAA");
 
-    if (vita2native_env_flag("VITA2NATIVE_GFX_NO_MSAA")) {
-        enabled = 1;
-    } else if (vita2native_env_flag("VITA2NATIVE_GFX_MSAA")) {
-        enabled = 0;
-    } else {
-        const char *renderer = host_gpu_description(g_device);
-
-        enabled = gxm_gpu_is_fill_limited(renderer);
-        if (enabled)
-            LOG("SceGxm: multisampling off by default on \"%s\" "
-                "(VITA2NATIVE_GFX_MSAA=1 forces it on)", renderer);
+        if (!value || !*value)
+            mode = GXM_MSAA_AUTO;
+        else if (strcasecmp(value, "on") == 0)
+            mode = GXM_MSAA_ON;
+        else if (strcasecmp(value, "off") == 0)
+            mode = GXM_MSAA_OFF;
+        else if (strcasecmp(value, "auto") != 0) {
+            LOG("SceGxm: VITA2NATIVE_GFX_MSAA=\"%s\" is not auto, on or off; using auto",
+                value);
+            mode = GXM_MSAA_AUTO;
+        } else {
+            mode = GXM_MSAA_AUTO;
+        }
     }
-    return enabled;
+
+    return (GxmMsaaMode)mode;
+}
+
+/* Whether a render target that asks for multisampling gets it. */
+static bool gxm_msaa_allowed(void)
+{
+    switch (gxm_msaa_mode()) {
+    case GXM_MSAA_ON:
+        return true;
+    case GXM_MSAA_OFF:
+        return false;
+    default:
+        break;
+    }
+
+    {
+        static int allowed = -1;
+
+        if (allowed < 0) {
+            const char *renderer = host_gpu_description(g_device);
+
+            allowed = !gxm_gpu_is_fill_limited(renderer);
+            if (!allowed)
+                LOG("SceGxm: multisampling off on \"%s\" "
+                    "(VITA2NATIVE_GFX_MSAA=on forces it)", renderer);
+        }
+        return allowed != 0;
+    }
 }
 
 static HostGles *g_gl;
@@ -4195,7 +4236,7 @@ static void gxm_render_target_alloc_gl(SceGxmRenderTarget *rt)
     rt->samples = rt->params.multisampleMode == SCE_GXM_MULTISAMPLE_4X   ? 4
                   : rt->params.multisampleMode == SCE_GXM_MULTISAMPLE_2X ? 2
                                                                       : 0;
-    if (rt->samples && !gxm_no_msaa() && !gxm_texture_barrier_enabled() &&
+    if (rt->samples && gxm_msaa_allowed() && !gxm_texture_barrier_enabled() &&
         g_gl->glRenderbufferStorageMultisample) {
         rt->samples = rt->samples > 4 ? 4 : rt->samples;
         g_gl->glGenRenderbuffers(1, &rt->msaa_color);
