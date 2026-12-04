@@ -54,7 +54,6 @@ static const Setting g_settings[] = {
         "auto (fit the window) or 0.25-1.0: draw the scene smaller, upscaled on present"),
     STR("VITA2NATIVE_VIDEO_WINDOW_SIZE", "SDL window size, WxH (default: the display geometry)"),
     FLAG("VITA2NATIVE_VIDEO_WINDOWED", "keep an SDL window instead of going fullscreen"),
-    FLAG("VITA2NATIVE_VIDEO_STRETCH", "stretch the frame to fill the display"),
     FLAG("VITA2NATIVE_VIDEO_READBACK",
          "copy each frame back to guest memory (slow; for titles that read the framebuffer)"),
     FLAG("VITA2NATIVE_VIDEO_NO_DMABUF_READBACK",

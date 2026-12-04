@@ -80,8 +80,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("present_probe: SDL output %dx%d stretch=%s\n", host_video_width(video),
-           host_video_height(video), getenv("VITA2NATIVE_VIDEO_STRETCH") ? "yes" : "no");
+    printf("present_probe: SDL output %dx%d\n", host_video_width(video),
+           host_video_height(video));
 
     frame = calloc((size_t)width * height, sizeof(*frame));
     if (!frame) {

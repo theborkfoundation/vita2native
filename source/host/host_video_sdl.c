@@ -65,7 +65,6 @@ struct HostVideo {
     int height;
     int window_width;
     int window_height;
-    bool stretch;
     bool windowed;
 
     /*
@@ -567,7 +566,7 @@ static void video_sample_touch(HostVideo *video)
         int content_w = video->width, content_h = video->height;
 
         /* Use the same top-aligned rectangle as the presenter. */
-        if (!video->stretch && video->guest_width > 0 && video->guest_height > 0) {
+        if (video->guest_width > 0 && video->guest_height > 0) {
             HostPresentRect rect = host_present_layout(video->width, video->height,
                                                        video->guest_width, video->guest_height);
             content_x = rect.x;
@@ -890,7 +889,6 @@ HostVideo *host_video_open(void)
     if (!video)
         goto fail;
 
-    video->stretch = vita2native_env_flag("VITA2NATIVE_VIDEO_STRETCH");
     video->windowed = vita2native_env_flag("VITA2NATIVE_VIDEO_WINDOWED");
     video->swap_ab = vita2native_env_flag("VITA2NATIVE_INPUT_SWAP_AB");
     video->pad.lx = 128;

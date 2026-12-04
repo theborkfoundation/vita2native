@@ -182,7 +182,6 @@ prints the same table with the current values.
 | `VITA2NATIVE_VIDEO_NO_DMABUF_READBACK=1` | use `glReadPixels` instead of blitting into a linear dma-buf |
 | `VITA2NATIVE_VIDEO_RENDER_SCALE=auto` | draw at the display's resolution (or a fixed 0.25–1.0 ratio) |
 | `VITA2NATIVE_VIDEO_RENDER_SCALE_SCOPE=present` | scale only the target that is presented (default `all`) |
-| `VITA2NATIVE_VIDEO_STRETCH=1` | fill the display instead of letterboxing |
 
 Headless capture and scripted input, which is how titles are validated without a
 panel:
