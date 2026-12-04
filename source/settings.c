@@ -423,20 +423,46 @@ void vita2native_settings_dump(void)
     fflush(stdout);
 }
 
+static int setting_name_compare(const void *a, const void *b)
+{
+    const Setting *left = *(const Setting *const *)a;
+    const Setting *right = *(const Setting *const *)b;
+
+    return strcmp(left->name, right->name);
+}
+
 /*
  * The same table without the values, for `--help-settings`.
  *
- * The table is already ordered by concern in this file, so the grouping a
- * reader would want survives without carrying a section name on all 122
- * entries.
+ * Sorted by name: the table is grouped by concern, which reads well beside the
+ * definitions but not as a list to scan. One setting per pair of lines, with
+ * the description under the name, so a long description does not run past the
+ * terminal edge and does not compete with the next name.
  */
 void vita2native_settings_help(void)
 {
     size_t count;
     const Setting *table = vita2native_settings_table(&count);
+    const Setting **sorted = count ? malloc(count * sizeof(*sorted)) : NULL;
+    size_t i;
 
     printf("Every setting is an environment variable read once at startup.\n\n");
-    for (size_t i = 0; i < count; i++)
-        printf("  %-34s %s\n", table[i].name, table[i].description);
+
+    /* Unsortable only if the allocation failed; still a usable list. */
+    if (!sorted) {
+        for (i = 0; i < count; i++)
+            printf("%s\n    %s\n", table[i].name, table[i].description);
+        fflush(stdout);
+        return;
+    }
+
+    for (i = 0; i < count; i++)
+        sorted[i] = &table[i];
+    qsort(sorted, count, sizeof(*sorted), setting_name_compare);
+
+    for (i = 0; i < count; i++)
+        printf("%s\n    %s\n", sorted[i]->name, sorted[i]->description);
+
+    free(sorted);
     fflush(stdout);
 }
