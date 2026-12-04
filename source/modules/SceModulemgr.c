@@ -40,6 +40,10 @@
 
 typedef struct {
     bool used;
+    /* Loaded from the application's own Media/Modules, which the guest starts
+       with arguments of its own. The system starts sce_module, but these are
+       the app's to start. */
+    bool app_owned;
     SceUID uid;
     int refs;
     int state;
@@ -523,6 +527,16 @@ static int load_modules_in_dir(const char *subdir)
             continue;
         }
 
+        if (strcmp(subdir, "sce_module") != 0) {
+            VitaModuleInfo *module;
+
+            pthread_mutex_lock(&g_modules_lock);
+            module = module_find_locked(uid);
+            if (module)
+                module->app_owned = true;
+            pthread_mutex_unlock(&g_modules_lock);
+        }
+
         loaded++;
     }
 
@@ -580,6 +594,20 @@ int SceModulemgr_start_modules(void)
         if (!module->used || module->state != SCE_KERNEL_MODULE_STATE_READY)
             continue;
 
+        /*
+         * Unity's runtime loads Media/Modules/SUPRXManager.suprx itself and
+         * passes the plugin configuration through module_start's argument
+         * block. Starting it here first would run module_start with no
+         * arguments, and the later LoadStartModule would find it "already
+         * started" and drop the configuration.
+         */
+        if (module->app_owned) {
+            if (trace_module_lookups())
+                LOG("Leaving module_start for \"%s\" to the application",
+                    module->loader.name);
+            continue;
+        }
+
         if (should_skip_start(module->loader.name)) {
             LOG("Skipping module_start for \"%s\"", module->loader.name);
             module->state = SCE_KERNEL_MODULE_STATE_STARTED;
@@ -636,6 +664,16 @@ static int module_start(VitaModuleInfo *module, SceSize args, void *argp, int *s
      * returning. Join the thread so a normal exit still counts as success.
      */
     LOG("Calling module_start for \"%s\" at %p", module->loader.name, module->entry);
+
+    if (trace_module_lookups()) {
+        const uint32_t *words = (const uint32_t *)argp;
+
+        /* Plugins validate the argument block Unity passes them, so a failure
+           there needs the block's first words, not just its size. */
+        LOG("  module_start args %u at %p: %08x %08x %08x %08x", (unsigned)args, argp,
+            argp ? words[0] : 0, argp && args > 4 ? words[1] : 0,
+            argp && args > 8 ? words[2] : 0, argp && args > 12 ? words[3] : 0);
+    }
 
     if (pthread_create(&thread, NULL, module_start_thread, &call) == 0) {
         pthread_join(thread, NULL);
@@ -737,7 +775,7 @@ EXPORT(SceLibKernel, 0x702425D5, int, sceKernelStartModule, SceUID modid, SceSiz
     (void)option;
 
     if (trace_module_lookups())
-        LOG("StartModule(0x%x)", modid);
+        LOG("StartModule(0x%x, args %u, argp %p)", modid, (unsigned)args, argp);
 
     pthread_mutex_lock(&g_modules_lock);
     module = module_find_locked(modid);
@@ -773,7 +811,8 @@ EXPORT(SceLibKernel, 0x2DCC4AFA, SceUID, sceKernelLoadStartModule, const char *p
     int ret;
 
     if (trace_module_lookups())
-        LOG("LoadStartModule(\"%s\")", path ? path : "(null)");
+        LOG("LoadStartModule(\"%s\", args %u, argp %p)", path ? path : "(null)",
+            (unsigned)args, argp);
 
     modid = module_load(path);
 
