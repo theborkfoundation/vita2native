@@ -2259,6 +2259,17 @@ static void gxm_texture_cache_evict(GxmTextureCache *cache)
     memset(cache, 0, sizeof(*cache));
 }
 
+/*
+ * Evictions are what make a texture decode twice: the cache is byte-bounded
+ * and the guest has no idea it exists, so a title that keeps an atlas around
+ * silently pays for it again. Count both reasons (budget pressure and slot
+ * pressure) so I-14 can be answered with a number instead of a guess.
+ */
+static uint32_t g_texture_cache_evictions_budget;
+static uint32_t g_texture_cache_evictions_slots;
+static uint32_t g_texture_cache_hits;
+static uint32_t g_texture_cache_misses;
+
 static GxmTextureCache *gxm_texture_cache_alloc(uint64_t needed)
 {
     const uint64_t budget = gxm_texture_cache_budget();
@@ -2280,6 +2291,7 @@ static GxmTextureCache *gxm_texture_cache_alloc(uint64_t needed)
         if (!lru)
             break;
         gxm_texture_cache_evict(lru);
+        g_texture_cache_evictions_budget++;
     }
 
     for (unsigned int i = 0; i < GXM_TEXTURE_CACHE_SLOTS; i++) {
@@ -2296,8 +2308,30 @@ static GxmTextureCache *gxm_texture_cache_alloc(uint64_t needed)
         }
     }
 
+    if (victim->valid)
+        g_texture_cache_evictions_slots++;
     gxm_texture_cache_evict(victim);
     return victim;
+}
+
+/* Called once a frame; the trace flag keeps the report honest and cheap. */
+static void gxm_texture_cache_trace(void)
+{
+    static int enabled = -1;
+    static uint32_t reported_frame;
+
+    if (enabled < 0)
+        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_TEXTURES") ? 1 : 0;
+    if (!enabled || g_gxm_frame < reported_frame + 120u)
+        return;
+
+    reported_frame = g_gxm_frame;
+    LOG("SceGxm: texture cache %u slots, %.1f of %.1f MB, %u budget evictions, "
+        "%u slot evictions, %u hits, %u misses",
+        (unsigned)GXM_TEXTURE_CACHE_SLOTS, (double)g_texture_cache_bytes / (1024.0 * 1024.0),
+        (double)gxm_texture_cache_budget() / (1024.0 * 1024.0),
+        g_texture_cache_evictions_budget, g_texture_cache_evictions_slots,
+        g_texture_cache_hits, g_texture_cache_misses);
 }
 
 static void gxm_texture_cache_flush(void)
@@ -2462,6 +2496,7 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
         }
         gxm_apply_texture_params(cache, texture, target, mip_count);
         cache->last_used = ++g_texture_clock;
+        g_texture_cache_hits++;
         return true;
     }
 
@@ -2490,6 +2525,7 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
             }
             gxm_apply_texture_params(cache, texture, target, mip_count);
             cache->last_used = ++g_texture_clock;
+            g_texture_cache_hits++;
             return true;
         }
     }
@@ -2518,6 +2554,7 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
         }
         gxm_apply_texture_params(cache, texture, target, mip_count);
         cache->last_used = ++g_texture_clock;
+        g_texture_cache_hits++;
         return true;
     }
 
@@ -2549,6 +2586,8 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
         if (!enabled)
             rgba4_upload = false;
     }
+
+    g_texture_cache_misses++;
 
     if (cache) {
         /* Same key, different content: re-upload into the same slot. */
@@ -6596,6 +6635,8 @@ EXPORT(SceGxm, 0xFE300E2F, int, sceGxmEndScene, SceGxmContext *context,
         g_f32m_upload_ns_frame = 0;
     }
 
+    gxm_texture_cache_trace();
+
     g_gxm_frame++;
 
     gxm_batch_flush(context);
@@ -8802,6 +8843,56 @@ static bool gxm_sync_draws(void)
     return enabled != 0;
 }
 
+/*
+ * Vertex upload is proportional to the highest index a draw uses, not to the
+ * number of vertices it reads: every draw is rebased into one contiguous
+ * arena, so a small draw that references a high index copies the whole prefix
+ * below it. This decides whether that is worth rebasing around, so
+ * VITA2NATIVE_DEBUG_TRACE_BATCH reports the ratio periodically.
+ */
+static struct {
+    uint64_t copied_bytes;
+    uint64_t referenced_bytes;
+    uint64_t loaded_vertices;
+    uint64_t drawn_vertices;
+    uint32_t draws;
+    uint32_t batches;
+} g_vertex_upload;
+
+static bool gxm_batch_trace_enabled(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_BATCH") ? 1 : 0;
+    return enabled != 0;
+}
+
+static void gxm_batch_trace_upload(void)
+{
+    if (!gxm_batch_trace_enabled())
+        return;
+
+    g_vertex_upload.batches++;
+    if (g_vertex_upload.batches < 240)
+        return;
+
+    LOG("batch: %u draws in %u batches, vertex upload %.1fx reference "
+        "(%.1f MB for %.1f MB), indices %.1fx (%llu loaded, %llu drawn)",
+        g_vertex_upload.draws, g_vertex_upload.batches,
+        g_vertex_upload.referenced_bytes
+            ? (double)g_vertex_upload.copied_bytes / (double)g_vertex_upload.referenced_bytes
+            : 0.0,
+        (double)g_vertex_upload.copied_bytes / (1024.0 * 1024.0),
+        (double)g_vertex_upload.referenced_bytes / (1024.0 * 1024.0),
+        g_vertex_upload.drawn_vertices
+            ? (double)g_vertex_upload.loaded_vertices / (double)g_vertex_upload.drawn_vertices
+            : 0.0,
+        (unsigned long long)g_vertex_upload.loaded_vertices,
+        (unsigned long long)g_vertex_upload.drawn_vertices);
+    memset(&g_vertex_upload, 0, sizeof(g_vertex_upload));
+}
+
 static void gxm_batch_flush(SceGxmContext *context)
 {
     GxmDrawBatch *batch = &context->batch;
@@ -9006,6 +9097,7 @@ static void gxm_batch_flush(SceGxmContext *context)
 
     g_profile_flush_ns += gxm_time_ns() - started;
     batch->active = false;
+    gxm_batch_trace_upload();
 }
 
 static void gxm_batch_begin(SceGxmContext *context, const GxmLinkedProgram *linked,
@@ -9178,9 +9270,15 @@ static bool gxm_batch_append(SceGxmContext *context, uint32_t max_index, const v
             continue;
 
         size = (max_index + 1) * stride;
+        g_vertex_upload.copied_bytes += size;
+        g_vertex_upload.referenced_bytes += (uint64_t)indexCount * stride;
         gxm_arena_append(&context->stream_arena[i],
                          context->streams[i].data, size, stride);
     }
+
+    g_vertex_upload.loaded_vertices += (uint64_t)max_index + 1u;
+    g_vertex_upload.drawn_vertices += indexCount;
+    g_vertex_upload.draws++;
 
     if (context->index_scratch_capacity < bytes) {
         uint32_t capacity = context->index_scratch_capacity ? context->index_scratch_capacity : 4096;
