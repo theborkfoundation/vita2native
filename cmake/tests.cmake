@@ -382,6 +382,7 @@ vita2native_add_smoke(display_egl_smoke
 vita2native_add_smoke(shader_smoke
     SOURCES
         tests/shader_smoke.c
+        source/glsl_lod.cpp
         source/spirv_cross_glsl_es.cpp
         source/vita3k_shader_recompiler_iface_c.cpp
     LIBS shader glslang spirv-cross-glsl spirv-cross-core fmt-header-only m
@@ -392,6 +393,9 @@ add_test(NAME shader_smoke_clear
 add_test(NAME shader_smoke_texture
     COMMAND shader_smoke
         ${CMAKE_SOURCE_DIR}/external/Vita3K/tools/native-tool/src/shaders/texture_f.gxp)
+
+vita2native_add_smoke(glsl_lod_smoke
+    SOURCES tests/glsl_lod_smoke.c source/glsl_lod.cpp)
 
 vita2native_add_smoke(texture_smoke
     SOURCES tests/texture_smoke.c ${VITA2NATIVE_GXM_TEXTURE_SOURCES}
@@ -409,6 +413,7 @@ vita2native_add_smoke(gxm_draw_smoke
         source/host/host_fs.c
         ${VITA2NATIVE_GXM_TEXTURE_SOURCES}
         source/modules/SceGxm.c
+        source/glsl_lod.cpp
         source/spirv_cross_glsl_es.cpp
         source/vita3k_shader_recompiler_iface_c.cpp
         source/stb_image_write_impl.c

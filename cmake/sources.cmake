@@ -18,6 +18,7 @@ add_executable(vita2native
     source/stb_image_write_impl.c
     source/cli.c
     source/config.cpp
+    source/glsl_lod.cpp
     source/import_trace.c
     source/load.c
     source/log.c
