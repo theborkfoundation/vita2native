@@ -2318,14 +2318,20 @@ static GxmTextureCache *gxm_texture_cache_alloc(uint64_t needed)
 static void gxm_texture_cache_trace(void)
 {
     static int enabled = -1;
-    static uint32_t reported_frame;
+    static uint64_t last;
+    uint64_t now;
 
     if (enabled < 0)
         enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_TEXTURES") ? 1 : 0;
-    if (!enabled || g_gxm_frame < reported_frame + 120u)
+    if (!enabled)
         return;
 
-    reported_frame = g_gxm_frame;
+    /* Wall time, not frames: flushing the cache resets the frame counter. */
+    now = gxm_time_ns();
+    if (last && now - last < 2000000000ull)
+        return;
+    last = now;
+
     LOG("SceGxm: texture cache %u slots, %.1f of %.1f MB, %u budget evictions, "
         "%u slot evictions, %u hits, %u misses",
         (unsigned)GXM_TEXTURE_CACHE_SLOTS, (double)g_texture_cache_bytes / (1024.0 * 1024.0),
@@ -8877,19 +8883,16 @@ static void gxm_batch_trace_upload(void)
     if (g_vertex_upload.batches < 240)
         return;
 
-    LOG("batch: %u draws in %u batches, vertex upload %.1fx reference "
-        "(%.1f MB for %.1f MB), indices %.1fx (%llu loaded, %llu drawn)",
+    LOG("batch: %u draws in %u batches, %.1fx vertices copied against those drawn "
+        "(%llu loaded, %llu drawn), %.1f MB of vertex data for %.1f MB referenced",
         g_vertex_upload.draws, g_vertex_upload.batches,
-        g_vertex_upload.referenced_bytes
-            ? (double)g_vertex_upload.copied_bytes / (double)g_vertex_upload.referenced_bytes
-            : 0.0,
-        (double)g_vertex_upload.copied_bytes / (1024.0 * 1024.0),
-        (double)g_vertex_upload.referenced_bytes / (1024.0 * 1024.0),
         g_vertex_upload.drawn_vertices
             ? (double)g_vertex_upload.loaded_vertices / (double)g_vertex_upload.drawn_vertices
             : 0.0,
         (unsigned long long)g_vertex_upload.loaded_vertices,
-        (unsigned long long)g_vertex_upload.drawn_vertices);
+        (unsigned long long)g_vertex_upload.drawn_vertices,
+        (double)g_vertex_upload.copied_bytes / (1024.0 * 1024.0),
+        (double)g_vertex_upload.referenced_bytes / (1024.0 * 1024.0));
     memset(&g_vertex_upload, 0, sizeof(g_vertex_upload));
 }
 
