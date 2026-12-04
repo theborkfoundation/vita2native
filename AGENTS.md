@@ -59,6 +59,21 @@ cmake -S source/utils --preset macos     # or --preset linux
 cmake --build build/utils-macos
 ```
 
+For an aarch64 Linux target, `--preset arm64-cross` builds the same tool with
+the launcher's zig toolchain and the arm64 sysroot; install it where a
+non-interactive shell finds it:
+
+```sh
+cmake -S source/utils --preset arm64-cross
+cmake --build build/utils-arm64-cross
+scp build/utils-arm64-cross/v2n-utils opiz3:/tmp/
+ssh opiz3 'sudo install -m 0755 /tmp/v2n-utils /usr/local/bin/ && rm /tmp/v2n-utils'
+```
+
+The cross build links libcrypto and zlib in and needs only libcurl on the
+target, which every Ubuntu bed here has. `v2n-utils search <term>` fetches the
+catalog, so it is the cheapest check that an install works.
+
 The artifact is `build/utils-macos/v2n-utils`:
 
 ```sh

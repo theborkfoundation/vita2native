@@ -1,6 +1,10 @@
 {
     "version": 3,
-    "cmakeMinimumRequired": { "major": 3, "minor": 19, "patch": 0 },
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 19,
+        "patch": 0
+    },
     "configurePresets": [
         {
             "name": "macos",
@@ -22,10 +26,33 @@
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
             }
+        },
+        {
+            "name": "arm64-cross",
+            "displayName": "v2n-utils (ARM64 Linux, Zig cross-build)",
+            "description": "Copy to /usr/local/bin on an aarch64 target such as the Orange Pi Zero 3.",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/../../build/utils-arm64-cross",
+            "toolchainFile": "${sourceDir}/../../cmake/toolchains/zig-arm64.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_EXE_LINKER_FLAGS": "-s"
+            }
         }
     ],
     "buildPresets": [
-        { "name": "macos", "configurePreset": "macos" },
-        { "name": "linux", "configurePreset": "linux" }
+        {
+            "name": "macos",
+            "configurePreset": "macos"
+        },
+        {
+            "name": "linux",
+            "configurePreset": "linux"
+        },
+        {
+            "name": "arm64-cross",
+            "configurePreset": "arm64-cross"
+        }
     ]
 }
