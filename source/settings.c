@@ -70,6 +70,8 @@ static const Setting g_settings[] = {
 
     /* Network. */
     FLAG("VITA2NATIVE_NET_ONLINE", "report the host network state (offline is the default)"),
+    INT("VITA2NATIVE_NETCHECK_DIALOG_MS",
+        "hold the network check dialog open for N ms (diagnostic)"),
 
     /* Command line. */
     FLAG("VITA2NATIVE_CLI_ENV_DUMP", "print every setting with its value and exit"),
