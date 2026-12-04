@@ -135,6 +135,10 @@ typedef struct {
     uint32_t player_position;
     int player_loop;
     double resample_position;
+    uint32_t player_samples_since_key_on;
+    uint32_t player_bytes_since_key_on;
+    uint32_t player_samples_total;
+    uint32_t player_bytes_total;
 
     /* master buss */
     float *mix;
@@ -490,6 +494,8 @@ void ngs_render_voice_play(uint32_t voice)
     }
     v->player_loop = 0;
     v->resample_position = 0.0;
+    v->player_samples_since_key_on = 0;
+    v->player_bytes_since_key_on = 0;
     memset(v->adpcm, 0, sizeof(v->adpcm));
 }
 
@@ -873,6 +879,7 @@ static bool player_step(RVoice *v)
     const uint8_t *input;
     float frames[1024 * 2];
     uint32_t samples = 0;
+    uint32_t position_before;
     int channels;
 
     if (!v->params_valid)
@@ -896,6 +903,7 @@ static bool player_step(RVoice *v)
     }
 
     channels = params.channels > 1 ? 2 : 1;
+    position_before = v->player_position;
     input = guest_ptr(buffer->buffer) + v->player_position;
 
     if (ngs_render_trace()) {
@@ -978,6 +986,8 @@ static bool player_step(RVoice *v)
         return !v->finished;
     }
 
+    v->player_bytes_since_key_on += v->player_position - position_before;
+    v->player_bytes_total += v->player_position - position_before;
     queue_push(v, frames, samples);
     return true;
 }
@@ -1030,7 +1040,13 @@ static bool voice_render(RVoice *v, float *out, uint32_t frames)
     }
 
     if (ratio == 1.0) {
-        queue_take(v, out, frames);
+        uint32_t rendered = queue_take(v, out, frames);
+        if (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER) {
+            uint32_t channels =
+                v->params_valid && v->params[offsetof(RPlayerParams, channels)] > 1 ? 2 : 1;
+            v->player_samples_since_key_on += rendered * channels;
+            v->player_samples_total += rendered * channels;
+        }
         return true;
     }
 
@@ -1057,6 +1073,12 @@ static bool voice_render(RVoice *v, float *out, uint32_t frames)
     }
 
     v->resample_position += (double)frames * ratio;
+    if (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER) {
+        uint32_t channels =
+            v->params_valid && v->params[offsetof(RPlayerParams, channels)] > 1 ? 2 : 1;
+        v->player_samples_since_key_on += frames * channels;
+        v->player_samples_total += frames * channels;
+    }
     return true;
 }
 
@@ -1195,6 +1217,16 @@ bool ngs_render_get_state(uint32_t voice, uint32_t module, void *dest, uint32_t 
 
     if (!dest || !size)
         return false;
+
+    if (v && module == 0 && (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER)) {
+        /* The guest-visible player state is six 32-bit position and count fields. */
+        uint32_t state[6] = { v->player_position, (uint32_t)v->player_buffer,
+                              v->player_samples_since_key_on, v->player_bytes_since_key_on,
+                              v->player_samples_total, v->player_bytes_total };
+        memset(dest, 0, size);
+        memcpy(dest, state, size < sizeof(state) ? size : sizeof(state));
+        return true;
+    }
 
     if (!v || v->buss != NGS_BUSS_MASTER || module != 1 || !v->state) {
         memset(dest, 0, size);

@@ -204,6 +204,7 @@ static int run_hevag_render_test(void)
     void *system_mem;
     uint8_t *samples;
     int16_t state[1024 * 2];
+    uint32_t player_state[6];
     uint8_t *frame;
 
     REQUIRE(sceNgsSystemGetRequiredMemorySize(&init, &size) == 0);
@@ -259,6 +260,10 @@ static int run_hevag_render_test(void)
     REQUIRE(sceNgsVoicePlay(simple) == 0);
 
     REQUIRE(sceNgsSystemUpdate(system) == 0);
+    REQUIRE(sceNgsVoiceGetStateData(simple, 0, player_state, sizeof(player_state)) == 0);
+    REQUIRE(player_state[0] == 64 * 16 && player_state[1] == 0);
+    REQUIRE(player_state[2] == 1024 && player_state[3] == 64 * 16);
+    REQUIRE(player_state[4] == player_state[2] && player_state[5] == player_state[3]);
     REQUIRE(sceNgsVoiceGetStateData(master, 1, state, sizeof(state)) == 0);
     REQUIRE(state[100 * 2] == 0 && state[100 * 2 + 1] == 0);
 
