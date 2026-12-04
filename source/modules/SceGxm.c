@@ -528,23 +528,6 @@ typedef struct SceGxmRenderTarget {
     GLuint ds_copy_fbo;
     uint32_t ds_copy_width;
     uint32_t ds_copy_height;
-
-    /*
-     * The thread that last had this framebuffer's attachments bound.
-     *
-     * Measured on the Mali blob: a render target created on one thread reports
-     * GL_FRAMEBUFFER_COMPLETE with the colour and depth attachments present,
-     * and the same framebuffer bound from another thread reports
-     * GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT with neither attachment
-     * listed - even though the texture names are still valid there and the
-     * contexts are created sharing. Every draw in that scene is then dropped
-     * with GL_INVALID_FRAMEBUFFER_OPERATION and the panel stays black, which is
-     * what Shakedown: Hawaii did (it creates its render target on the main
-     * thread and draws from "thread_render"). Re-attaching the same textures on
-     * the drawing thread makes the framebuffer complete again.
-     */
-    pthread_t attached_thread;
-    bool attached_thread_valid;
 } SceGxmRenderTarget;
 
 #define GXM_MAX_RENDER_TARGETS 8
@@ -2008,6 +1991,10 @@ static bool gxm_color_alias_refresh(SceGxmRenderTarget *rt)
     if (rt->alias_valid && rt->alias_frame == g_gxm_frame)
         return true;
 
+    /* Allocation binds the new framebuffer too, so save the draw target before
+       either allocating or refreshing the alias. */
+    g_gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
+
     if (!rt->alias_tex || rt->alias_width != rt->render_width ||
         rt->alias_height != rt->render_height) {
         if (rt->alias_tex)
@@ -2029,7 +2016,7 @@ static bool gxm_color_alias_refresh(SceGxmRenderTarget *rt)
         if (g_gl->glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             g_gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0,
                                          0);
-            g_gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            g_gl->glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_fbo);
             g_gl->glDeleteFramebuffers(1, &rt->alias_fbo);
             g_gl->glDeleteTextures(1, &rt->alias_tex);
             rt->alias_fbo = 0;
@@ -2041,7 +2028,6 @@ static bool gxm_color_alias_refresh(SceGxmRenderTarget *rt)
         rt->alias_height = rt->render_height;
     }
 
-    g_gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
     g_gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
     g_gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->alias_fbo);
     /* Source and destination rows are swapped: this is the flip. */
@@ -4216,15 +4202,17 @@ static void gxm_render_target_free_gl(SceGxmRenderTarget *rt)
     rt->depth_is_texture = false;
     rt->alias_valid = false;
     rt->ds_gl_valid = false;
-    rt->attached_thread_valid = false;
     rt->samples = 0;
 }
 
 static void gxm_render_target_alloc_gl(SceGxmRenderTarget *rt)
 {
+    GLint previous_fbo = 0;
+
     if (!g_gl)
         return;
 
+    g_gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
     g_gl->glGenTextures(1, &rt->color);
     g_gl->glBindTexture(GL_TEXTURE_2D, rt->color);
     /* Immutable storage is required for glBindImageTexture() in texture-barrier
@@ -4315,10 +4303,7 @@ static void gxm_render_target_alloc_gl(SceGxmRenderTarget *rt)
              */
         }
     }
-    g_gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    rt->attached_thread = pthread_self();
-    rt->attached_thread_valid = true;
+    g_gl->glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_fbo);
 }
 
 EXPORT(SceGxm, 0x207AF96B, int, sceGxmCreateRenderTarget, const SceGxmRenderTargetParams *params,
@@ -6128,29 +6113,24 @@ EXPORT(SceGxm, 0x8734FF4E, int, sceGxmBeginScene, SceGxmContext *context, unsign
         SceGxmRenderTarget *rt = (SceGxmRenderTarget *)renderTarget;
         GLuint draw_fbo = rt->msaa_fbo ? rt->msaa_fbo : rt->fbo;
 
-        /*
-         * A framebuffer's attachment list is per-context state, so binding it
-         * from a thread other than the one that created it leaves it
-         * INCOMPLETE_MISSING_ATTACHMENT and every draw in the scene is dropped
-         * with GL_INVALID_FRAMEBUFFER_OPERATION. Re-attach the (shared) texture
-         * objects on the thread that is about to draw. Cheap, and only when the
-         * drawing thread actually changes.
-         */
-        if (!rt->attached_thread_valid || !pthread_equal(rt->attached_thread, pthread_self())) {
-            g_gl->glBindFramebuffer(GL_FRAMEBUFFER, draw_fbo);
-            if (!rt->msaa_fbo) {
-                g_gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                                             rt->color, 0);
-                if (rt->depth_is_texture)
-                    g_gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                                                 GL_TEXTURE_2D, rt->depth, 0);
-                else
-                    g_gl->glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                                                    GL_RENDERBUFFER, rt->depth_rb);
-            }
-
-            rt->attached_thread = pthread_self();
-            rt->attached_thread_valid = true;
+        /* Framebuffer objects are context-local, so a thread alone does not
+         * identify the attachment state. Restore both the resolved and draw
+         * FBO attachments for every scene. */
+        g_gl->glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+        g_gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                     rt->color, 0);
+        if (rt->depth_is_texture)
+            g_gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                         GL_TEXTURE_2D, rt->depth, 0);
+        else
+            g_gl->glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                            GL_RENDERBUFFER, rt->depth_rb);
+        if (rt->msaa_fbo) {
+            g_gl->glBindFramebuffer(GL_FRAMEBUFFER, rt->msaa_fbo);
+            g_gl->glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                            GL_RENDERBUFFER, rt->msaa_color);
+            g_gl->glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                            GL_RENDERBUFFER, rt->msaa_depth);
         }
 
         /* The GPU is idle here (the previous frame ended with a finish), so
