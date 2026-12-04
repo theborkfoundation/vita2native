@@ -93,8 +93,9 @@ window surface, so no `glReadPixels` runs on the normal path. A CPU frame (video
 decode, guest-side composite) is uploaded as a texture and blitted the same way.
 The aspect-fitted game frame is aligned to the top of the screen. The remaining
 space is filled by the default border artwork, `source/host/overlay-landscape.png`
-(a 640×117 pixel-art banner, embedded at build time), which is the size that
-matches the area below a 960×544 Vita frame on a 640×480 panel. To use your own
+(a 640×117 black banner with a Vita illustration and VITA2NATIVE wordmark,
+embedded at build time), which matches the area below a 960×544 Vita frame on a
+640×480 panel. To use your own
 image instead:
 
 ```sh
