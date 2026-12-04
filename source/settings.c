@@ -423,10 +423,23 @@ void vita2native_settings_dump(void)
     fflush(stdout);
 }
 
+static int setting_is_debug(const Setting *setting)
+{
+    static const char prefix[] = "VITA2NATIVE_DEBUG";
+
+    return strncmp(setting->name, prefix, sizeof(prefix) - 1) == 0;
+}
+
 static int setting_name_compare(const void *a, const void *b)
 {
     const Setting *left = *(const Setting *const *)a;
     const Setting *right = *(const Setting *const *)b;
+    const int left_debug = setting_is_debug(left);
+    const int right_debug = setting_is_debug(right);
+
+    /* Debug knobs last, so the list starts with the settings a player changes. */
+    if (left_debug != right_debug)
+        return left_debug - right_debug;
 
     return strcmp(left->name, right->name);
 }
@@ -434,10 +447,12 @@ static int setting_name_compare(const void *a, const void *b)
 /*
  * The same table without the values, for `--help-settings`.
  *
- * Sorted by name: the table is grouped by concern, which reads well beside the
- * definitions but not as a list to scan. One setting per pair of lines, with
- * the description under the name, so a long description does not run past the
- * terminal edge and does not compete with the next name.
+ * Sorted by name with the VITA2NATIVE_DEBUG_* diagnostics last: the table is
+ * grouped by concern, which reads well beside the definitions but not as a
+ * list to scan, and a reader looking for a knob does not want it buried under
+ * tracing switches. One setting per pair of lines, with the description under
+ * the name, so a long description does not run past the terminal edge and does
+ * not compete with the next name.
  */
 void vita2native_settings_help(void)
 {
