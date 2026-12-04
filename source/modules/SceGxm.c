@@ -459,6 +459,7 @@ typedef struct SceGxmFragmentProgram {
 } SceGxmFragmentProgram;
 
 typedef struct SceGxmRenderTarget {
+    struct SceGxmRenderTarget *next;
     SceGxmRenderTargetParams params;
     uint32_t render_width;
     uint32_t render_height;
@@ -530,24 +531,25 @@ typedef struct SceGxmRenderTarget {
     uint32_t ds_copy_height;
 } SceGxmRenderTarget;
 
-#define GXM_MAX_RENDER_TARGETS 8
-static SceGxmRenderTarget *g_render_targets[GXM_MAX_RENDER_TARGETS];
+/* Every live target must remain discoverable when its surfaces are sampled. */
+static SceGxmRenderTarget *g_render_targets;
 
 static void gxm_render_target_register(SceGxmRenderTarget *rt)
 {
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        if (!g_render_targets[i]) {
-            g_render_targets[i] = rt;
-            return;
-        }
-    }
+    rt->next = g_render_targets;
+    g_render_targets = rt;
 }
 
 static void gxm_render_target_unregister(SceGxmRenderTarget *rt)
 {
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        if (g_render_targets[i] == rt)
-            g_render_targets[i] = NULL;
+    SceGxmRenderTarget **link = &g_render_targets;
+
+    while (*link) {
+        if (*link == rt) {
+            *link = rt->next;
+            return;
+        }
+        link = &(*link)->next;
     }
 }
 
@@ -561,10 +563,8 @@ static void gxm_ds_note_texture(const void *data)
     if (!data)
         return;
 
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        SceGxmRenderTarget *rt = g_render_targets[i];
-
-        if (rt && (data == rt->ds_depth_data || data == rt->ds_stencil_data))
+    for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
+        if (data == rt->ds_depth_data || data == rt->ds_stencil_data)
             rt->ds_sampled = true;
     }
 }
@@ -575,10 +575,8 @@ static void gxm_ds_note_read(const void *address)
     if (!address)
         return;
 
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        SceGxmRenderTarget *rt = g_render_targets[i];
-
-        if (rt && (address == rt->ds_depth_data || address == rt->ds_stencil_data)) {
+    for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
+        if (address == rt->ds_depth_data || address == rt->ds_stencil_data) {
             rt->ds_sampled = true;
             rt->ds_cpu_read = true;
         }
@@ -604,10 +602,8 @@ static SceGxmRenderTarget *gxm_ds_alias_find(const void *data, uint32_t width, u
     if (!data)
         return NULL;
 
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        SceGxmRenderTarget *rt = g_render_targets[i];
-
-        if (rt && rt->ds_copy_tex && rt->ds_depth_data == data && rt->ds_copy_width == width &&
+    for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
+        if (rt->ds_copy_tex && rt->ds_depth_data == data && rt->ds_copy_width == width &&
             rt->ds_copy_height == height)
             return rt;
     }
@@ -621,10 +617,8 @@ static void gxm_ds_note_write(const void *address)
     if (!address)
         return;
 
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        SceGxmRenderTarget *rt = g_render_targets[i];
-
-        if (rt && (address == rt->ds_depth_data || address == rt->ds_stencil_data))
+    for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
+        if (address == rt->ds_depth_data || address == rt->ds_stencil_data)
             rt->ds_gl_valid = false;
     }
 }
@@ -1957,10 +1951,8 @@ static SceGxmRenderTarget *gxm_color_alias_find(const void *data, uint32_t width
     if (!data)
         return NULL;
 
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        SceGxmRenderTarget *rt = g_render_targets[i];
-
-        if (!rt || !rt->color || rt->color_data != data)
+    for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
+        if (!rt->color || rt->color_data != data)
             continue;
         if (rt->color_width != width || rt->color_height != height)
             continue;
@@ -6542,10 +6534,8 @@ static void gxm_color_note_cpu_read(const void *address)
     if (!address || warned || gxm_readback_enabled())
         return;
 
-    for (unsigned int i = 0; i < GXM_MAX_RENDER_TARGETS; i++) {
-        SceGxmRenderTarget *rt = g_render_targets[i];
-
-        if (!rt || rt->color_data != address)
+    for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
+        if (rt->color_data != address)
             continue;
 
         warned = true;
