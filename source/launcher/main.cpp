@@ -317,6 +317,8 @@ int main(int, char **)
                 setenv("VITA2NATIVE_VIDEO_FRAME_SKIP", "auto", 1);
             if (launch->settings.auto_render_scale)
                 setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
+            if (launch->settings.stats_overlay)
+                setenv("VITA2NATIVE_DEBUG_STATS_OVERLAY", "1", 1);
             /* Auto sets nothing: the loader picks from the renderer. */
             if (launch->settings.msaa != MsaaMode::Auto)
                 setenv("VITA2NATIVE_GFX_MSAA", msaa_mode_name(launch->settings.msaa), 1);

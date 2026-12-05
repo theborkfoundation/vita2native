@@ -380,6 +380,7 @@ void load_metadata(GameEntry &entry)
         entry.settings.auto_render_scale =
             read_bool_setting(root, "auto_render_scale", "auto_render_scaling");
         entry.settings.msaa = read_msaa_setting(root);
+        entry.settings.stats_overlay = read_bool_setting(root, "stats_overlay", nullptr);
     } catch (const std::exception &err) {
         fprintf(stderr, "Could not parse %s: %s\n", toml_path.string().c_str(), err.what());
     }
@@ -464,6 +465,8 @@ bool GameSettings::value_at(int index) const
     case 2:
         /* The MSAA row is a mode, not a switch. */
         return msaa != MsaaMode::Off;
+    case 3:
+        return stats_overlay;
     default:
         return false;
     }
@@ -476,6 +479,8 @@ bool *GameSettings::field_at(int index)
         return &auto_frame_skip;
     case 1:
         return &auto_render_scale;
+    case 3:
+        return &stats_overlay;
     case 2:
     default:
         return nullptr;
@@ -517,6 +522,7 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
     settings.insert_or_assign("msaa", msaa_mode_name(entry.settings.msaa));
+    settings.insert_or_assign("stats_overlay", entry.settings.stats_overlay);
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 

@@ -100,7 +100,7 @@ If a title folder contains an optional `v2n.toml`, the launcher reads `name`,
 `description`, `category`, `rating`, `art` (or `hero`), `boxart` (or `cover`),
 and `screenshots` (string or array of strings), either as top-level keys or
 under `[meta]` / `[game]` and `[media]`, plus per-game overrides under
-`[settings]` (`auto_frame_skip` and `auto_render_scale` booleans, and `msaa` as
+`[settings]` (`auto_frame_skip`, `auto_render_scale` and `stats_overlay` booleans, and `msaa` as
 `"auto"`, `"on"` or `"off"`). `msaa` defaults to `auto`, which launches the
 title with nothing set and lets the loader decide from the GPU, where a scene
 that is fill-rate bound gets no multisampling; `on` and `off` pass

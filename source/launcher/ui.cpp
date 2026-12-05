@@ -85,11 +85,11 @@ struct CacheKeyHash {
 
 constexpr size_t image_cache_limit = 48;
 
-/* Game settings rows: three of them plus the note fit above the footer. */
+/* Game settings rows and note fit above the footer. */
 constexpr float settings_row_top = 104.0f;
-constexpr float settings_row_height = 80.0f;
-constexpr float settings_row_step = 86.0f;
-constexpr float settings_note_top = 366.0f;
+constexpr float settings_row_height = 65.0f;
+constexpr float settings_row_step = 69.0f;
+constexpr float settings_note_top = 388.0f;
 std::list<CacheKey> image_lru;
 std::unordered_map<CacheKey, std::pair<std::shared_ptr<ImageBuffer>, std::list<CacheKey>::iterator>,
                    CacheKeyHash>
@@ -1205,29 +1205,31 @@ void create_ui_tree()
             "Auto frame skip",
             "Auto render scaling",
             "MSAA",
+            "Stats overlay",
         };
         static constexpr const char *kSubtitles[State::game_setting_count] = {
             "Skip rendering frames when below 60 Hz to keep game speed",
             "Render scenes at display resolution before upscaling",
             "Multisampling: Auto follows the GPU, On and Off force it",
+            "Show performance statistics while playing",
         };
         for (int i = 0; i < State::game_setting_count; ++i) {
             auto &row = ui_objs.settings_rows[i];
             const float y = settings_row_top + i * settings_row_step;
             row.root = make_box(ui_objs.settings_layer, 25, y, 590, settings_row_height,
                                 rgb(24, 40, 51), 225, 7);
-            row.title = make_label(row.root, 20, 14, kTitles[i], fonts.bold_20,
+            row.title = make_label(row.root, 20, 8, kTitles[i], fonts.bold_20,
                                    rgb(245, 250, 251), 460);
-            row.subtitle = make_label(row.root, 20, 44, kSubtitles[i], fonts.reg_14,
+            row.subtitle = make_label(row.root, 20, 36, kSubtitles[i], fonts.reg_14,
                                       rgb(164, 188, 196), 470);
             if (i == 2) {
                 row.mode_pill =
-                    make_box(row.root, 470, 25, 100, 30, rgb(42, 66, 80), 255, 15);
+                    make_box(row.root, 470, 18, 100, 30, rgb(42, 66, 80), 255, 15);
                 row.mode_label = make_centered_label(row.mode_pill, "Auto", fonts.bold_14,
                                                      rgb(225, 237, 239));
             } else {
                 row.switch_track =
-                    make_box(row.root, 514, 25, 56, 30, rgb(42, 66, 80), 255, 15);
+                    make_box(row.root, 514, 18, 56, 30, rgb(42, 66, 80), 255, 15);
                 row.switch_thumb =
                     make_box(row.switch_track, 4, 4, 22, 22, rgb(199, 218, 224), 255, 11);
             }
@@ -1237,7 +1239,7 @@ void create_ui_tree()
         }
     }
     ui_objs.settings_note =
-        make_label(ui_objs.settings_layer, 25, 366,
+        make_label(ui_objs.settings_layer, 25, settings_note_top,
                    "Stored per game in v2n.toml and passed to vita2native on launch.",
                    fonts.reg_14, rgb(140, 165, 176), 590);
     lv_obj_add_flag(ui_objs.settings_layer, LV_OBJ_FLAG_HIDDEN);
