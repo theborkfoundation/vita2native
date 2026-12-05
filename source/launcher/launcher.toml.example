@@ -1,11 +1,7 @@
 [paths]
 # Imported titles are saved as <games>/<TITLE_ID>/.
 games = "./games"
-# Reserved for future game launching.
+# The vita2native loader, exec'd with the selected eboot.bin.
 loader = "./vita2native"
 # Guest filesystem root (ux0/, savedata/, system/, cache/, log.txt).
 storage = "./storage"
-
-[appearance]
-# Optional PNG or SVG, used in the splash screen and header.
-# logo = "./assets/logo.svg"

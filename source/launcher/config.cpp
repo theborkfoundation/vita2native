@@ -66,8 +66,6 @@ ConfigResult load_config()
         read_path(paths, "paths", "storage", result.config.storage_path);
         if (!result.error.empty())
             return result;
-        const auto *appearance = section("appearance");
-        read_path(appearance, "appearance", "logo", result.config.logo_path);
     } catch (const toml::parse_error &error) {
         const auto position = error.source().begin;
         result.error = "launcher.toml:" + std::to_string(position.line) + ":" +

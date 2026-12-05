@@ -43,7 +43,7 @@ cmake -S source/launcher --preset arm64-cross
 cmake --build build/launcher-arm64-cross
 ```
 
-The artifact is `build/launcher-arm64-cross/v2n-launcher`, an aarch64 ELF for
+The artifact is `build/launcher-arm64-cross/launcher`, an aarch64 ELF for
 glibc 2.36. The preset links with `-s`: `zig cc` emits DWARF even at `-O3`, and
 stripping takes it from ~26 MB to ~6 MB, so a symbolized build needs a separate
 directory and an empty `CMAKE_EXE_LINKER_FLAGS`. The `vm` bed runs aarch64

@@ -64,6 +64,7 @@ __pycache__/
 *.txt
 *.lst
 *.jpg
+!source/launcher/assets/*-LICENSE.txt
 
 # Local working plan (not part of the repository)
 ISSUES.md
