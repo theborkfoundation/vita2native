@@ -190,7 +190,8 @@ prints the same table with the current values.
 The stats overlay replaces the bottom artwork when there is enough space below
 the game; otherwise it overlaps the bottom of the game. CPU and memory clocks
 are shown when Linux exposes them, and available memory comes from
-`MemAvailable` in `/proc/meminfo`.
+`MemAvailable` in `/proc/meminfo`. The banner uses the embedded Inter Semibold
+font shared with the launcher ([license](source/launcher/assets/INTER-LICENSE.txt)).
 
 Headless capture and scripted input, which is how titles are validated without a
 panel:

@@ -13,6 +13,11 @@
 
 #include "modules/fps_overlay.h"
 #include "settings.h"
+#include "v2n_stats_font.h"
+
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "stb_truetype.h"
 
 #define PANEL_WIDTH 232
 #define PANEL_HEIGHT 105
@@ -241,18 +246,41 @@ static void draw_text(uint32_t *pixels, int width, int height, int pitch, int x,
     }
 }
 
-/* Two display pixels per font pixel on the standard 640x480 handheld. */
 static void format_count(char *buf, size_t size, unsigned int count);
 
 static void banner_text(uint32_t *pixels, int x, int y, const char *text, uint32_t color)
 {
-    for (const unsigned char *p = (const unsigned char *)text; *p; p++, x += 12) {
+    enum { ATLAS_WIDTH = 512, ATLAS_HEIGHT = 128 };
+    static unsigned char atlas[ATLAS_WIDTH * ATLAS_HEIGHT];
+    static stbtt_bakedchar glyphs[95];
+    static bool initialized;
+    static bool ready;
+    float pen_x = (float)x, baseline = (float)y + 14.0f;
+
+    if (!initialized) {
+        ready = stbtt_BakeFontBitmap(v2n_stats_font, 0, 16.0f, atlas, ATLAS_WIDTH,
+                                     ATLAS_HEIGHT, 32, 95, glyphs) > 0;
+        initialized = true;
+    }
+    if (!ready)
+        return;
+
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
         int glyph = *p >= 32 && *p <= 126 ? *p - 32 : '?' - 32;
-        for (int col = 0; col < CHAR_W; col++)
-            for (int row = 0; row < CHAR_H; row++)
-                if (g_font5x7[glyph][col] & (1u << row))
-                    fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH,
-                               x + col * 2, y + row * 2, 2, 2, color);
+        stbtt_aligned_quad q;
+        stbtt_GetBakedQuad(glyphs, ATLAS_WIDTH, ATLAS_HEIGHT, glyph, &pen_x, &baseline, &q, 1);
+        int left = (int)q.x0, top = (int)q.y0;
+        int atlas_x = glyphs[glyph].x0, atlas_y = glyphs[glyph].y0;
+        int w = glyphs[glyph].x1 - atlas_x, h = glyphs[glyph].y1 - atlas_y;
+        for (int row = 0; row < h; row++) {
+            for (int col = 0; col < w; col++) {
+                unsigned char alpha = atlas[(atlas_y + row) * ATLAS_WIDTH + atlas_x + col];
+                if (alpha)
+                    blend_pixel(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, left + col,
+                                top + row, color & 255, (color >> 8) & 255,
+                                (color >> 16) & 255, alpha);
+            }
+        }
     }
 }
 
@@ -328,12 +356,12 @@ static void render_banner(uint32_t *pixels)
     snprintf(line, sizeof(line), "PRES %.1f", g_sample.present_ms);
     banner_text(pixels, 476, 62, line, colors[3]);
     snprintf(line, sizeof(line), "VBLK %.1f", g_sample.vblank_ms);
-    banner_text(pixels, 332, 83, line, colors[4]);
+    banner_text(pixels, 332, 80, line, colors[4]);
     snprintf(line, sizeof(line), "VTX %s", vertices);
-    banner_text(pixels, 476, 83, line, text);
+    banner_text(pixels, 476, 80, line, text);
     snprintf(line, sizeof(line), "%dx%d %s S%u I%u", g_sample.width, g_sample.height,
              g_sample.direct_present ? "GL" : "FB", g_sample.skipped, g_sample.idle);
-    banner_text(pixels, 332, 102, line, muted);
+    banner_text(pixels, 332, 98, line, muted);
 }
 
 static void format_count(char *buf, size_t size, unsigned int count)
