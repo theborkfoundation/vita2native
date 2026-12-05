@@ -62,7 +62,7 @@ void sync_row(const Model &model, int index)
 
     set_text(row.name, game->name);
     set_text(row.meta, game->meta);
-    update_row_art(row, *game, 52);
+    update_row_art(row, *game, 60);
 
     const bool focused = item == model.home_index;
     style_card(row.root, focused);
@@ -76,47 +76,47 @@ void build_home(HomeWidgets &h, lv_obj_t *parent)
 {
     h.layer = box(parent, 0, 0, screen_width, content_height, color_bg, LV_OPA_TRANSP);
 
-    h.eyebrow = label(h.layer, 32, 24, "ALL GAMES", fonts.mono_9, color_text_mute);
+    h.eyebrow = label(h.layer, 24, 20, "ALL GAMES", fonts.mono_10, color_text_mute);
     set_letter_space(h.eyebrow, 2);
-    h.count = label(h.layer, 0, 24, "00 GAMES", fonts.mono_9, color_text_mute);
+    h.count = label(h.layer, 0, 20, "00 GAMES", fonts.mono_10, color_text_mute);
     set_letter_space(h.count, 1);
-    lv_obj_align(h.count, LV_ALIGN_TOP_RIGHT, -S(32), S(24));
+    lv_obj_align(h.count, LV_ALIGN_TOP_RIGHT, -S(24), S(20));
 
     for (int i = 0; i < home_visible_rows; ++i) {
         HomeRow &row = h.rows[static_cast<size_t>(i)];
-        row.root = box(h.layer, 32, 48.0f + i * 90.0f, 576, 80, color_surface, 255, 6, 1,
+        row.root = box(h.layer, 24, 44.0f + i * 94.0f, 592, 86, color_surface, 255, 6, 1,
                        color_border);
 
-        row.icon_card = box(row.root, 14, 14, 52, 52, color_surface_3, 255, 4, 1, color_border);
+        row.icon_card = box(row.root, 14, 13, 60, 60, color_surface_3, 255, 4, 1, color_border);
         lv_obj_set_style_clip_corner(row.icon_card, true, 0);
 
         row.icon = lv_image_create(row.icon_card);
         lv_obj_remove_style_all(row.icon);
         lv_obj_remove_flag(row.icon, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(row.icon, S(52), S(52));
+        lv_obj_set_size(row.icon, S(60), S(60));
         lv_obj_set_pos(row.icon, 0, 0);
         set_visible(row.icon, false);
 
-        row.fallback = centered_label(row.icon_card, "", fonts.semibold_17, color_text_mute);
+        row.fallback = centered_label(row.icon_card, "", fonts.semibold_20, color_text_mute);
 
-        row.name = label(row.root, 82, 16, "", fonts.semibold_17, color_text, 360);
-        row.meta = label(row.root, 82, 42, "", fonts.mono_10, color_text_dim, 370);
+        row.name = label(row.root, 92, 13, "", fonts.semibold_20, color_text, 380);
+        row.meta = label(row.root, 92, 43, "", fonts.mono_11, color_text_dim, 390);
 
-        row.action = label(row.root, 0, 0, "", fonts.mono_9, color_text);
+        row.action = label(row.root, 0, 0, "", fonts.mono_10, color_text);
         set_letter_space(row.action, 1);
-        lv_obj_align(row.action, LV_ALIGN_RIGHT_MID, -S(44), 0);
+        lv_obj_align(row.action, LV_ALIGN_RIGHT_MID, -S(50), 0);
 
-        row.chevron = label(row.root, 0, 0, icons::chevron_right, fonts.icon_14, color_text_mute);
-        lv_obj_align(row.chevron, LV_ALIGN_RIGHT_MID, -S(18), 0);
+        row.chevron = label(row.root, 0, 0, icons::chevron_right, fonts.icon_16, color_text_mute);
+        lv_obj_align(row.chevron, LV_ALIGN_RIGHT_MID, -S(20), 0);
     }
 
-    h.empty = box(h.layer, 32, 48, 576, 350, color_surface, 255, 6, 1, color_border);
-    h.empty_title = label(h.empty, 0, 0, "Your library is empty", fonts.semibold_20, color_text);
+    h.empty = box(h.layer, 24, 44, 592, 368, color_surface, 255, 6, 1, color_border);
+    h.empty_title = label(h.empty, 0, 0, "Your library is empty", fonts.semibold_24, color_text);
     lv_obj_align(h.empty_title, LV_ALIGN_CENTER, 0, 0);
     lv_obj_add_flag(h.empty, LV_OBJ_FLAG_HIDDEN);
 
-    h.scroll_track = box(h.layer, 616, 48, 2, 350, color_border, 255, 1);
-    h.scroll_thumb = box(h.layer, 616, 48, 2, 100, color_text_mute, 150, 1);
+    h.scroll_track = box(h.layer, 622, 44, 2, 368, color_border, 255, 1);
+    h.scroll_thumb = box(h.layer, 622, 44, 2, 100, color_text_mute, 150, 1);
     lv_obj_add_flag(h.scroll_track, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(h.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
 }
@@ -138,14 +138,14 @@ void sync_home(const Model &model, uint32_t)
     set_visible(ui().home.scroll_track, scrollable);
     set_visible(ui().home.scroll_thumb, scrollable);
     if (scrollable) {
-        constexpr float track_h = 350.0f;
+        constexpr float track_h = 368.0f;
         const float thumb_h =
-            std::max(36.0f, track_h * home_visible_rows / static_cast<float>(total));
+            std::max(40.0f, track_h * home_visible_rows / static_cast<float>(total));
         const float max_scroll = static_cast<float>(total - home_visible_rows);
         const float thumb_y =
-            48.0f + (track_h - thumb_h) * (model.home_scroll / max_scroll);
+            44.0f + (track_h - thumb_h) * (model.home_scroll / max_scroll);
         set_size_if_changed(ui().home.scroll_thumb, S(2.0f), S(thumb_h));
-        set_pos_if_changed(ui().home.scroll_thumb, S(616.0f), S(thumb_y));
+        set_pos_if_changed(ui().home.scroll_thumb, S(622.0f), S(thumb_y));
     }
 
 }

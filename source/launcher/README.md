@@ -8,6 +8,8 @@ settings and serves a browser-based management UI.
 
 - Vercel-style dark system: `#000` canvas, `#050505`/`#0a0a0a` surfaces,
   `#1f1f1f` borders, white accent, gray type, 4–8 px radii.
+- Tuned for the 3.5" 640×480 panel (~229 PPI): 24 px page margins, 16 px body
+  text, 60–86 px rows and 20×18 px keycaps rather than desktop-sized controls.
 - Geist and Geist Mono, embedded from `assets/` under the SIL Open Font License
   (`GEIST-LICENSE.txt`).
 - The loader's presentation mark (`source/host/overlay-landscape.png`) is

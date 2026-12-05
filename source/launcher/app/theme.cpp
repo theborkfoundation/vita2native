@@ -44,6 +44,7 @@ bool init_fonts()
     fonts.body_11 = make_font(geist_regular, sizeof(geist_regular), 11);
     fonts.body_13 = make_font(geist_regular, sizeof(geist_regular), 13);
     fonts.body_14 = make_font(geist_regular, sizeof(geist_regular), 14);
+    fonts.body_15 = make_font(geist_regular, sizeof(geist_regular), 15);
     fonts.body_16 = make_font(geist_regular, sizeof(geist_regular), 16);
 
     fonts.medium_11 = make_font(geist_medium, sizeof(geist_medium), 11);
@@ -54,6 +55,7 @@ bool init_fonts()
     fonts.semibold_15 = make_font(geist_semibold, sizeof(geist_semibold), 15);
     fonts.semibold_17 = make_font(geist_semibold, sizeof(geist_semibold), 17);
     fonts.semibold_20 = make_font(geist_semibold, sizeof(geist_semibold), 20);
+    fonts.semibold_22 = make_font(geist_semibold, sizeof(geist_semibold), 22);
     fonts.semibold_24 = make_font(geist_semibold, sizeof(geist_semibold), 24);
     fonts.semibold_28 = make_font(geist_semibold, sizeof(geist_semibold), 28);
 
@@ -68,9 +70,10 @@ bool init_fonts()
     fonts.icon_16 = make_font(lucide_next_font, sizeof(lucide_next_font), 16);
     fonts.icon_18 = make_font(lucide_next_font, sizeof(lucide_next_font), 18);
 
-    return fonts.body_11 && fonts.body_13 && fonts.body_14 && fonts.body_16 && fonts.medium_11 &&
-           fonts.medium_12 && fonts.medium_14 && fonts.medium_16 && fonts.semibold_15 &&
-           fonts.semibold_17 && fonts.semibold_20 && fonts.semibold_24 && fonts.semibold_28 &&
+    return fonts.body_11 && fonts.body_13 && fonts.body_14 && fonts.body_15 && fonts.body_16 &&
+           fonts.medium_11 && fonts.medium_12 && fonts.medium_14 && fonts.medium_16 &&
+           fonts.semibold_15 && fonts.semibold_17 && fonts.semibold_20 && fonts.semibold_22 &&
+           fonts.semibold_24 && fonts.semibold_28 &&
            fonts.mono_8 && fonts.mono_9 && fonts.mono_10 && fonts.mono_11 && fonts.mono_12 &&
            fonts.icon_12 && fonts.icon_14 && fonts.icon_16 && fonts.icon_18;
 }
@@ -86,6 +89,7 @@ void destroy_fonts()
     drop(fonts.body_11);
     drop(fonts.body_13);
     drop(fonts.body_14);
+    drop(fonts.body_15);
     drop(fonts.body_16);
     drop(fonts.medium_11);
     drop(fonts.medium_12);
@@ -94,6 +98,7 @@ void destroy_fonts()
     drop(fonts.semibold_15);
     drop(fonts.semibold_17);
     drop(fonts.semibold_20);
+    drop(fonts.semibold_22);
     drop(fonts.semibold_24);
     drop(fonts.semibold_28);
     drop(fonts.mono_8);

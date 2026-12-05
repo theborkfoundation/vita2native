@@ -192,8 +192,8 @@ void flex_column(lv_obj_t *obj, int32_t gap, lv_flex_align_t main_align)
 Keycap make_keycap(lv_obj_t *parent, const char *key_text)
 {
     Keycap keycap;
-    keycap.root = box(parent, 0, 0, 18, 16, color_surface_2, 255, 3, 1, color_border_strong);
-    keycap.label = centered_label(keycap.root, key_text, fonts.mono_9, color_text_dim);
+    keycap.root = box(parent, 0, 0, 20, 18, color_surface_2, 255, 4, 1, color_border_strong);
+    keycap.label = centered_label(keycap.root, key_text, fonts.mono_10, color_text_dim);
     return keycap;
 }
 

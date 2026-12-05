@@ -9,6 +9,7 @@
 #endif
 
 #include <cerrno>
+#include <limits.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -20,6 +21,10 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 extern char **environ;
 
@@ -206,6 +211,23 @@ void dispatch_input(Model &model, Key key, uint32_t now, const std::string &sour
         std::fprintf(stderr, "launcher: input: %s -> %s\n", source.c_str(), key_name(key));
     model.handle(key, now);
 }
+
+#if defined(__linux__)
+long resident_kb()
+{
+    std::FILE *file = std::fopen("/proc/self/statm", "r");
+    if (!file)
+        return -1;
+    long pages = 0;
+    long resident = 0;
+    const int fields = std::fscanf(file, "%ld %ld", &pages, &resident);
+    std::fclose(file);
+    if (fields != 2 || resident < 0)
+        return -1;
+    const long page_kb = sysconf(_SC_PAGESIZE) / 1024;
+    return resident * page_kb;
+}
+#endif
 
 void present(SDL_Renderer *renderer, SDL_Texture *texture)
 {
@@ -457,7 +479,7 @@ int run_screenshots(const Options &options)
     return 0;
 }
 
-int run_interactive(const Options &options)
+int run_interactive(const Options &options, char **argv)
 {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
@@ -698,21 +720,46 @@ int run_interactive(const Options &options)
     SDL_DestroyTexture(texture);
     launcher::next::ui::shutdown();
     const std::optional<launcher::next::LaunchRequest> launch = model.launch_request;
+    /* The loader is a separate process. Release the launcher's library and
+       catalog data before waiting so it does not sit in memory during the game. */
+    model = launcher::next::Model{};
 
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+#if defined(__linux__)
+    if (input_debug_enabled())
+        std::fprintf(stderr, "launcher: waiting for game, rss=%ld KiB\n", resident_kb());
+#endif
 
-    if (launch.has_value())
-        return launch_game(config, *launch);
+    if (launch.has_value()) {
+        const int status = launch_game(config, *launch);
+        std::fprintf(stderr, "launcher: game exited, restarting launcher\n");
+        std::fflush(nullptr);
+
+        char executable[PATH_MAX];
+        const ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+        if (length > 0) {
+            executable[length] = '\0';
+            execv(executable, argv);
+        }
+        execvp(argv[0], argv);
+        std::fprintf(stderr, "launcher: could not restart: %s\n", std::strerror(errno));
+        return status;
+    }
     return 0;
 }
 } // namespace
 
 int main(int argc, char **argv)
 {
+    if (input_debug_enabled())
+        std::fprintf(stderr, "launcher: start pid=%ld\n", static_cast<long>(getpid()));
     const Options options = parse_args(argc, argv);
     if (options.screenshots)
         return run_screenshots(options);
-    return run_interactive(options);
+    return run_interactive(options, argv);
 }
