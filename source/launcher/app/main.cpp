@@ -137,25 +137,74 @@ Key key_from_controller(Uint8 button, bool &handled)
     }
 }
 
-Key key_from_joystick(Uint8 button, bool &handled)
+bool input_debug_enabled()
 {
-    handled = true;
-    switch (button) {
-    case 0:
-        return Key::Accept;
-    case 1:
-        return Key::Back;
-    case 2:
-    case 3:
-        return Key::Context;
-    case 4:
-        return Key::PageUp;
-    case 5:
-        return Key::PageDown;
-    default:
-        handled = false;
-        return Key::Accept;
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *value = std::getenv("V2N_LAUNCHER_DEBUG_INPUT");
+        enabled = value && *value && std::strcmp(value, "0") != 0 ? 1 : 0;
     }
+    return enabled == 1;
+}
+
+const char *key_name(Key key)
+{
+    switch (key) {
+    case Key::Up:
+        return "Up";
+    case Key::Down:
+        return "Down";
+    case Key::Left:
+        return "Left";
+    case Key::Right:
+        return "Right";
+    case Key::Accept:
+        return "Accept";
+    case Key::Back:
+        return "Back";
+    case Key::Context:
+        return "Context";
+    case Key::PageUp:
+        return "PageUp";
+    case Key::PageDown:
+        return "PageDown";
+    }
+    return "?";
+}
+
+const char *controller_button_name(Uint8 button)
+{
+    switch (button) {
+    case SDL_CONTROLLER_BUTTON_DPAD_UP:
+        return "dpad-up";
+    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+        return "dpad-down";
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+        return "dpad-left";
+    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+        return "dpad-right";
+    case SDL_CONTROLLER_BUTTON_A:
+        return "A";
+    case SDL_CONTROLLER_BUTTON_B:
+        return "B";
+    case SDL_CONTROLLER_BUTTON_X:
+        return "X";
+    case SDL_CONTROLLER_BUTTON_Y:
+        return "Y";
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+        return "L1";
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+        return "R1";
+    default:
+        return "unmapped";
+    }
+}
+
+void dispatch_input(Model &model, Key key, uint32_t now, const std::string &source)
+{
+    if (input_debug_enabled())
+        std::fprintf(stderr, "launcher: input: %s -> %s\n", source.c_str(), key_name(key));
+    model.handle(key, now);
 }
 
 void present(SDL_Renderer *renderer, SDL_Texture *texture)
@@ -410,8 +459,7 @@ int run_screenshots(const Options &options)
 
 int run_interactive(const Options &options)
 {
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK |
-                 SDL_INIT_TIMER) < 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
@@ -488,14 +536,29 @@ int run_interactive(const Options &options)
     }
 
     SDL_GameController *controller = nullptr;
-    SDL_Joystick *joystick = nullptr;
     auto open_pad = [&](int index) {
-        if (controller || joystick)
+        if (controller)
             return;
-        if (SDL_IsGameController(index))
-            controller = SDL_GameControllerOpen(index);
-        else
-            joystick = SDL_JoystickOpen(index);
+        if (!SDL_IsGameController(index)) {
+            if (input_debug_enabled())
+                std::fprintf(stderr,
+                             "launcher: input: joystick %d ignored "
+                             "(no SDL game-controller mapping)\n",
+                             index);
+            return;
+        }
+        controller = SDL_GameControllerOpen(index);
+        if (!controller) {
+            if (input_debug_enabled())
+                std::fprintf(stderr, "launcher: input: could not open controller %d: %s\n", index,
+                             SDL_GetError());
+            return;
+        }
+        if (input_debug_enabled()) {
+            const char *name = SDL_GameControllerName(controller);
+            std::fprintf(stderr, "launcher: input: controller opened: %s\n",
+                         name ? name : "unknown");
+        }
     };
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         open_pad(i);
@@ -523,68 +586,69 @@ int run_interactive(const Options &options)
             switch (event.type) {
             case SDL_KEYDOWN: {
                 const SDL_Keycode sym = event.key.keysym.sym;
+                const std::string source = std::string("keyboard ") + SDL_GetKeyName(sym);
                 if (model.text_input_active()) {
-                    if (sym == SDLK_BACKSPACE)
+                    if (sym == SDLK_BACKSPACE) {
+                        if (input_debug_enabled())
+                            std::fprintf(stderr,
+                                         "launcher: input: keyboard Backspace -> text_backspace\n");
                         model.text_backspace();
-                    else if (sym == SDLK_ESCAPE)
-                        model.handle(Key::Back, now);
-                    else if (sym == SDLK_UP)
-                        model.handle(Key::Up, now);
-                    else if (sym == SDLK_DOWN)
-                        model.handle(Key::Down, now);
-                    else if (sym == SDLK_LEFT)
-                        model.handle(Key::Left, now);
-                    else if (sym == SDLK_RIGHT)
-                        model.handle(Key::Right, now);
-                    else if (sym == SDLK_PAGEUP)
-                        model.handle(Key::PageUp, now);
-                    else if (sym == SDLK_PAGEDOWN)
-                        model.handle(Key::PageDown, now);
-                    else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)
-                        model.handle(Key::Accept, now);
+                    } else if (sym == SDLK_ESCAPE) {
+                        dispatch_input(model, Key::Back, now, source);
+                    } else if (sym == SDLK_UP) {
+                        dispatch_input(model, Key::Up, now, source);
+                    } else if (sym == SDLK_DOWN) {
+                        dispatch_input(model, Key::Down, now, source);
+                    } else if (sym == SDLK_LEFT) {
+                        dispatch_input(model, Key::Left, now, source);
+                    } else if (sym == SDLK_RIGHT) {
+                        dispatch_input(model, Key::Right, now, source);
+                    } else if (sym == SDLK_PAGEUP) {
+                        dispatch_input(model, Key::PageUp, now, source);
+                    } else if (sym == SDLK_PAGEDOWN) {
+                        dispatch_input(model, Key::PageDown, now, source);
+                    } else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
+                        dispatch_input(model, Key::Accept, now, source);
+                    }
                     /* Every other key is delivered through SDL_TEXTINPUT. */
                     break;
                 }
                 bool handled = false;
                 const Key key = key_from_keyboard(sym, handled);
                 if (handled)
-                    model.handle(key, now);
+                    dispatch_input(model, key, now, source);
                 break;
             }
             case SDL_TEXTINPUT:
-                if (model.text_input_active())
+                if (model.text_input_active()) {
+                    if (input_debug_enabled())
+                        std::fprintf(stderr, "launcher: input: text \"%s\"\n", event.text.text);
                     model.text_input(event.text.text);
+                }
                 break;
             case SDL_CONTROLLERDEVICEADDED:
                 open_pad(event.cdevice.which);
                 break;
-            case SDL_JOYDEVICEADDED:
-                open_pad(event.jdevice.which);
-                break;
             case SDL_CONTROLLERDEVICEREMOVED:
                 if (controller && !SDL_GameControllerGetAttached(controller)) {
+                    if (input_debug_enabled()) {
+                        const char *name = SDL_GameControllerName(controller);
+                        std::fprintf(stderr, "launcher: input: controller closed: %s\n",
+                                     name ? name : "unknown");
+                    }
                     SDL_GameControllerClose(controller);
                     controller = nullptr;
-                }
-                break;
-            case SDL_JOYDEVICEREMOVED:
-                if (joystick && !SDL_JoystickGetAttached(joystick)) {
-                    SDL_JoystickClose(joystick);
-                    joystick = nullptr;
+                    for (int i = 0; i < SDL_NumJoysticks(); ++i)
+                        open_pad(i);
                 }
                 break;
             case SDL_CONTROLLERBUTTONDOWN: {
                 bool handled = false;
                 const Key key = key_from_controller(event.cbutton.button, handled);
                 if (handled)
-                    model.handle(key, now);
-                break;
-            }
-            case SDL_JOYBUTTONDOWN: {
-                bool handled = false;
-                const Key key = key_from_joystick(event.jbutton.button, handled);
-                if (handled)
-                    model.handle(key, now);
+                    dispatch_input(model, key, now,
+                                   std::string("controller ") +
+                                       controller_button_name(event.cbutton.button));
                 break;
             }
             case SDL_CONTROLLERAXISMOTION:
@@ -596,41 +660,13 @@ int run_interactive(const Options &options)
                                      : event.caxis.value < -16000 ? -1
                                                                   : 0;
                     if (next && next != previous) {
-                        if (event.caxis.axis == 0)
-                            model.handle(next < 0 ? Key::Left : Key::Right, now);
-                        else
-                            model.handle(next < 0 ? Key::Up : Key::Down, now);
-                    }
-                    previous = next;
-                }
-                break;
-            case SDL_JOYHATMOTION: {
-                static Uint8 previous_hat = SDL_HAT_CENTERED;
-                const Uint8 hat = event.jhat.value;
-                if ((hat & SDL_HAT_UP) && !(previous_hat & SDL_HAT_UP))
-                    model.handle(Key::Up, now);
-                if ((hat & SDL_HAT_DOWN) && !(previous_hat & SDL_HAT_DOWN))
-                    model.handle(Key::Down, now);
-                if ((hat & SDL_HAT_LEFT) && !(previous_hat & SDL_HAT_LEFT))
-                    model.handle(Key::Left, now);
-                if ((hat & SDL_HAT_RIGHT) && !(previous_hat & SDL_HAT_RIGHT))
-                    model.handle(Key::Right, now);
-                previous_hat = hat;
-                break;
-            }
-            case SDL_JOYAXISMOTION:
-                if (event.jaxis.axis <= 1) {
-                    static int joy_x = 0;
-                    static int joy_y = 0;
-                    int &previous = event.jaxis.axis == 0 ? joy_x : joy_y;
-                    const int next = event.jaxis.value > 16000 ? 1
-                                     : event.jaxis.value < -16000 ? -1
-                                                                  : 0;
-                    if (next && next != previous) {
-                        if (event.jaxis.axis == 0)
-                            model.handle(next < 0 ? Key::Left : Key::Right, now);
-                        else
-                            model.handle(next < 0 ? Key::Up : Key::Down, now);
+                        const Key key = event.caxis.axis == 0
+                                            ? (next < 0 ? Key::Left : Key::Right)
+                                            : (next < 0 ? Key::Up : Key::Down);
+                        dispatch_input(model, key, now,
+                                       std::string("controller axis ") +
+                                           std::to_string(event.caxis.axis) +
+                                           (next < 0 ? " -" : " +"));
                     }
                     previous = next;
                 }
@@ -658,8 +694,6 @@ int run_interactive(const Options &options)
 
     if (controller)
         SDL_GameControllerClose(controller);
-    if (joystick)
-        SDL_JoystickClose(joystick);
     SDL_StopTextInput();
     SDL_DestroyTexture(texture);
     launcher::next::ui::shutdown();

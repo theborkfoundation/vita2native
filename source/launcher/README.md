@@ -105,6 +105,26 @@ Region, then Search. Down reverses the order and ends on the list. A clears the
 search query, changes the region, refreshes the catalog or installs, depending
 on focus.
 
+Only SDL game controllers are accepted. A raw joystick without an SDL mapping
+is ignored, so unusual pads need a game-controller mapping string.
+
+### Input debug log
+
+Set `V2N_LAUNCHER_DEBUG_INPUT=1` to log every recognized keyboard/controller
+action and text-input event:
+
+```sh
+V2N_LAUNCHER_DEBUG_INPUT=1 ./launcher
+```
+
+Lines look like:
+
+```text
+launcher: input: keyboard Right -> Right
+launcher: input: controller A -> Accept
+launcher: input: controller axis 0 + -> Right
+```
+
 ## Mockups
 
 ```sh
