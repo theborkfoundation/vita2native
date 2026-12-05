@@ -187,6 +187,11 @@ prints the same table with the current values.
 | `VITA2NATIVE_VIDEO_RENDER_SCALE=auto` | draw at the display's resolution (or a fixed 0.25–1.0 ratio) |
 | `VITA2NATIVE_VIDEO_RENDER_SCALE_SCOPE=present` | scale only the target that is presented (default `all`) |
 
+The stats overlay replaces the bottom artwork when there is enough space below
+the game; otherwise it overlaps the bottom of the game. CPU and memory clocks
+are shown when Linux exposes them, and available memory comes from
+`MemAvailable` in `/proc/meminfo`.
+
 Headless capture and scripted input, which is how titles are validated without a
 panel:
 

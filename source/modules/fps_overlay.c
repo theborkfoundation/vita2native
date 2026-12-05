@@ -1,12 +1,9 @@
 /*
  * Stats debug overlay.
  *
- * Replaces the old FPS-only graph with a 1 Hz sampled runtime summary and
- * single-frame timing breakdown rendered in a compact 5x7 monospace font.
- *
- * The pane is composed directly into the guest framebuffer (fallback path) or
- * uploaded as a standalone RGBA texture for direct GPU presentation, so it
- * appears on top of the game on every display backend.
+ * A 1 Hz sampled runtime summary and frame timing breakdown, rendered into a
+ * separate banner for the presenter. Headless framebuffer captures retain a
+ * compact pane because they have no display border.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,6 +23,8 @@
 #define CHAR_W 5
 #define CHAR_H 7
 #define CHAR_ADV 6
+#define BANNER_WIDTH 640
+#define BANNER_HEIGHT 117
 
 static StatsOverlaySample g_sample;
 static bool g_has_sample;
@@ -242,6 +241,101 @@ static void draw_text(uint32_t *pixels, int width, int height, int pitch, int x,
     }
 }
 
+/* Two display pixels per font pixel on the standard 640x480 handheld. */
+static void format_count(char *buf, size_t size, unsigned int count);
+
+static void banner_text(uint32_t *pixels, int x, int y, const char *text, uint32_t color)
+{
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++, x += 12) {
+        int glyph = *p >= 32 && *p <= 126 ? *p - 32 : '?' - 32;
+        for (int col = 0; col < CHAR_W; col++)
+            for (int row = 0; row < CHAR_H; row++)
+                if (g_font5x7[glyph][col] & (1u << row))
+                    fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH,
+                               x + col * 2, y + row * 2, 2, 2, color);
+    }
+}
+
+static void render_banner(uint32_t *pixels)
+{
+    const uint32_t text = rgb_pixel(225, 232, 240);
+    const uint32_t muted = rgb_pixel(155, 164, 174);
+    const uint32_t colors[] = { rgb_pixel(88, 166, 255), rgb_pixel(240, 136, 62),
+                                rgb_pixel(188, 140, 255), rgb_pixel(63, 185, 80),
+                                rgb_pixel(139, 148, 158) };
+    char line[64], cpu[16], mem[16], vertices[16];
+
+    fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 0, 0,
+               BANNER_WIDTH, BANNER_HEIGHT, rgb_pixel(14, 17, 23));
+    fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 0, 0,
+               BANNER_WIDTH, 2, rgb_pixel(48, 54, 61));
+    if (!g_has_sample) {
+        banner_text(pixels, 12, 12, "STATS: SAMPLING...", colors[0]);
+        return;
+    }
+    if (g_sample.cpu_mhz)
+        snprintf(cpu, sizeof(cpu), "%uMHz", g_sample.cpu_mhz);
+    else
+        snprintf(cpu, sizeof(cpu), "--");
+    if (g_sample.memory_mhz)
+        snprintf(mem, sizeof(mem), "%uMHz", g_sample.memory_mhz);
+    else
+        snprintf(mem, sizeof(mem), "--");
+    format_count(vertices, sizeof(vertices), g_sample.vertices);
+    snprintf(line, sizeof(line), "FPS %.1f  CPU %.0f%%", g_sample.fps, g_sample.cpu_pct);
+    banner_text(pixels, 12, 8, line, colors[0]);
+    snprintf(line, sizeof(line), "CPU %s MEM %s", cpu, mem);
+    banner_text(pixels, 12, 29, line, text);
+    if (g_sample.available_mb)
+        snprintf(line, sizeof(line), "AVAIL %uM RSS %uM", g_sample.available_mb, g_sample.rss_mb);
+    else
+        snprintf(line, sizeof(line), "AVAIL -- RSS %uM", g_sample.rss_mb);
+    banner_text(pixels, 12, 50, line, text);
+    snprintf(line, sizeof(line), "SCN %u DRAW %u/%u", g_sample.scenes,
+             g_sample.gl_draws, g_sample.vita_draws);
+    banner_text(pixels, 12, 71, line, muted);
+    snprintf(line, sizeof(line), "TEX %u/%uM %u/%u %.0f%%", g_sample.tex_used_mb,
+             g_sample.tex_budget_mb, g_sample.tex_slots_used, g_sample.tex_slots_total,
+             g_sample.tex_hit_pct);
+    banner_text(pixels, 12, 92, line, muted);
+
+    snprintf(line, sizeof(line), "FRAME %.1fMS", g_sample.total_ms);
+    banner_text(pixels, 332, 8, line, text);
+    {
+        const double parts[] = { g_sample.guest_ms, g_sample.draw_ms, g_sample.end_ms,
+                                 g_sample.present_ms, g_sample.vblank_ms };
+        double scale = g_sample.total_ms > 16.666667 ? g_sample.total_ms : 16.666667;
+        double sum = 0.0;
+        int previous = 332;
+        fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 332, 28, 296, 7,
+                   rgb_pixel(40, 45, 52));
+        for (int i = 0; i < 5; i++) {
+            sum += parts[i];
+            int next = 332 + (int)(sum / scale * 296.0 + 0.5);
+            if (next > 628) next = 628;
+            if (next > previous)
+                fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH,
+                           previous, 28, next - previous, 7, colors[i]);
+            previous = next > previous ? next : previous;
+        }
+    }
+    snprintf(line, sizeof(line), "GUEST %.1f", g_sample.guest_ms);
+    banner_text(pixels, 332, 41, line, colors[0]);
+    snprintf(line, sizeof(line), "DRAW %.1f", g_sample.draw_ms);
+    banner_text(pixels, 476, 41, line, colors[1]);
+    snprintf(line, sizeof(line), "END %.1f", g_sample.end_ms);
+    banner_text(pixels, 332, 62, line, colors[2]);
+    snprintf(line, sizeof(line), "PRES %.1f", g_sample.present_ms);
+    banner_text(pixels, 476, 62, line, colors[3]);
+    snprintf(line, sizeof(line), "VBLK %.1f", g_sample.vblank_ms);
+    banner_text(pixels, 332, 83, line, colors[4]);
+    snprintf(line, sizeof(line), "VTX %s", vertices);
+    banner_text(pixels, 476, 83, line, text);
+    snprintf(line, sizeof(line), "%dx%d %s S%u I%u", g_sample.width, g_sample.height,
+             g_sample.direct_present ? "GL" : "FB", g_sample.skipped, g_sample.idle);
+    banner_text(pixels, 332, 102, line, muted);
+}
+
 static void format_count(char *buf, size_t size, unsigned int count)
 {
     if (count >= 1000000u)
@@ -396,7 +490,7 @@ void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch)
 
 const uint32_t *fps_overlay_image(int *width, int *height)
 {
-    static uint32_t image[PANEL_WIDTH * PANEL_HEIGHT];
+    static uint32_t image[BANNER_WIDTH * BANNER_HEIGHT];
 
     if (!fps_overlay_enabled())
         return NULL;
@@ -405,13 +499,13 @@ const uint32_t *fps_overlay_image(int *width, int *height)
         /* The pane is opaque after compositing onto a black canvas; render into a
            standalone image so GPU presentation can draw it over the game. */
         memset(image, 0, sizeof(image));
-        fps_overlay_render(image, PANEL_WIDTH, PANEL_HEIGHT, PANEL_WIDTH);
+        render_banner(image);
         g_image_dirty = false;
     }
 
     if (width)
-        *width = PANEL_WIDTH;
+        *width = BANNER_WIDTH;
     if (height)
-        *height = PANEL_HEIGHT;
+        *height = BANNER_HEIGHT;
     return image;
 }

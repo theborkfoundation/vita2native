@@ -2,6 +2,7 @@
 #include <psp2/display.h>
 #include <signal.h>
 #include <stdio.h>
+#include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -368,6 +369,56 @@ static uint32_t process_rss_mb(void)
     return (uint32_t)(((uint64_t)rss_pages * (uint64_t)page_size) / (1024ull * 1024ull));
 }
 
+static uint64_t read_uint_file(const char *path)
+{
+    unsigned long long value = 0;
+    FILE *file = fopen(path, "r");
+    if (file) {
+        if (fscanf(file, "%llu", &value) != 1)
+            value = 0;
+        fclose(file);
+    }
+    return value;
+}
+
+static uint32_t available_memory_mb(void)
+{
+    FILE *file = fopen("/proc/meminfo", "r");
+    char line[256];
+    unsigned long long kb = 0;
+    if (!file)
+        return 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1)
+            break;
+    }
+    fclose(file);
+    return (uint32_t)(kb / 1024);
+}
+
+static uint32_t memory_clock_mhz(void)
+{
+    DIR *dir = opendir("/sys/class/devfreq");
+    uint64_t hz = 0;
+    if (dir) {
+        struct dirent *entry;
+        while ((entry = readdir(dir))) {
+            char path[512];
+            if (!strcasestr(entry->d_name, "dmc") && !strcasestr(entry->d_name, "ddr") &&
+                !strcasestr(entry->d_name, "dram"))
+                continue;
+            snprintf(path, sizeof(path), "/sys/class/devfreq/%s/cur_freq", entry->d_name);
+            hz = read_uint_file(path);
+            if (hz)
+                break;
+        }
+        closedir(dir);
+    }
+    if (!hz)
+        hz = read_uint_file("/sys/kernel/debug/clk/sclk_ddrc/clk_rate");
+    return (uint32_t)(hz / 1000000ull);
+}
+
 static void finalize_overlay_sample(const FrameProfileSample *fp)
 {
     SceGxmStats gxm_now;
@@ -485,6 +536,10 @@ static void display_log_fps(void)
             g_pending_overlay.fps = fps;
             g_pending_overlay.cpu_pct = cpu_pct;
             g_pending_overlay.rss_mb = process_rss_mb();
+            g_pending_overlay.available_mb = available_memory_mb();
+            g_pending_overlay.cpu_mhz = (uint32_t)(read_uint_file(
+                "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") / 1000ull);
+            g_pending_overlay.memory_mhz = memory_clock_mhz();
             g_pending_overlay.skipped = skipped;
             g_pending_overlay.idle = idle;
             SceGxm_get_stats(&g_sample_gxm_base);
@@ -530,6 +585,12 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
         bool presented = false;
         bool unchanged = false;
 
+        if (video) {
+            int overlay_width = 0, overlay_height = 0;
+            const uint32_t *image = fps_overlay_image(&overlay_width, &overlay_height);
+            host_video_set_overlay(video, image, overlay_width, overlay_height);
+        }
+
         if (video &&
             SceGxm_get_present_frame(pParam->base, &present_texture, &present_width,
                                      &present_height)) {
@@ -546,10 +607,6 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
                 g_idle_presents++;
 
             if (!unchanged) {
-                int overlay_width = 0, overlay_height = 0;
-                const uint32_t *fps_image = fps_overlay_image(&overlay_width, &overlay_height);
-
-                host_video_set_overlay(video, fps_image, overlay_width, overlay_height);
                 presented = host_video_present_texture(video, present_texture, present_width,
                                                        present_height);
                 if (presented) {
@@ -575,8 +632,9 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
                                            (int)pParam->height, (int)pParam->pitch);
                 SceCommonDialog_overlayPresented();
             }
-            fps_overlay_render((uint32_t *)pParam->base, (int)pParam->width, (int)pParam->height,
-                               (int)pParam->pitch);
+            if (!video)
+                fps_overlay_render((uint32_t *)pParam->base, (int)pParam->width,
+                                   (int)pParam->height, (int)pParam->pitch);
             dump_framebuffer(pParam);
 
             if (video && pParam->base && pParam->width && pParam->height) {

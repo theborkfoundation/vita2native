@@ -842,6 +842,33 @@ static void gles_draw_border(HostGles *g, int window_width, int window_height,
     g->glUseProgram(0);
 }
 
+/* Replace the bottom border with stats. If the border is too short for the
+ * banner, let it overlap the frame instead of squashing the text. */
+static void gles_draw_stats(HostGles *g, int window_width, int window_height, int bottom_space)
+{
+    int height;
+
+    if (!g->overlay_texture || g->overlay_width <= 0 || g->overlay_height <= 0)
+        return;
+    height = (int)((int64_t)window_width * g->overlay_height / g->overlay_width);
+    if (bottom_space > height)
+        height = bottom_space;
+    if (height > window_height)
+        height = window_height;
+    if (height <= 0)
+        return;
+    g->glViewport(0, 0, window_width, height);
+    g->glUseProgram(g->present_program);
+    g->glUniform1f(g->present_flip_uniform, 1.0f);
+    g->glActiveTexture(GL_TEXTURE0);
+    g->glBindTexture(GL_TEXTURE_2D, g->overlay_texture);
+    g->glBindVertexArray(g->present_vao);
+    g->glDrawArrays(GL_TRIANGLES, 0, 3);
+    g->glBindVertexArray(0);
+    g->glBindTexture(GL_TEXTURE_2D, 0);
+    g->glUseProgram(0);
+}
+
 /*
  * The window's X visual id, read through a dlopen'd libX11.
  *
@@ -1255,6 +1282,7 @@ void host_gfx_gl_present_framebuffer(HostGpuDevice device, const void *rgba, int
         g->glBindVertexArray(0);
         g->glUseProgram(0);
         g->glBindTexture(GL_TEXTURE_2D, 0);
+        gles_draw_stats(g, window_width, window_height, viewport_y);
     }
 
     g->eglSwapBuffers(g->display, g->window_surface);
@@ -1288,8 +1316,8 @@ void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, 
     if (g->overlay_width != width || g->overlay_height != height) {
         g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                         rgba);
-        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     } else {
@@ -1365,39 +1393,11 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
         g->glUseProgram(0);
     }
 
-    if (g->overlay_texture && g->overlay_width > 0 && g->overlay_height > 0) {
-        double scale_x = (double)window_width / width;
-        double scale_y = (double)window_height / height;
-        double scale = scale_x < scale_y ? scale_x : scale_y;
+    {
         GLint viewport_x, viewport_y, viewport_width, viewport_height;
         gles_present_rect(window_width, window_height, width, height, &viewport_x, &viewport_y,
                           &viewport_width, &viewport_height);
-        int margin = (int)(8.0 * scale + 0.5);
-        int overlay_width = (int)(g->overlay_width * scale + 0.5);
-        int overlay_height = (int)(g->overlay_height * scale + 0.5);
-        int overlay_x;
-        int overlay_y;
-
-        if (margin < 2)
-            margin = 2;
-        overlay_x = viewport_x + viewport_width - overlay_width - margin;
-        overlay_y = viewport_y + viewport_height - overlay_height - margin;
-
-        if (overlay_x < viewport_x)
-            overlay_x = viewport_x;
-        if (overlay_y < viewport_y)
-            overlay_y = viewport_y;
-
-        g->glViewport(overlay_x, overlay_y, overlay_width, overlay_height);
-        g->glUseProgram(g->present_program);
-        g->glUniform1f(g->present_flip_uniform, 1.0f);
-        g->glActiveTexture(GL_TEXTURE0);
-        g->glBindTexture(GL_TEXTURE_2D, g->overlay_texture);
-        g->glBindVertexArray(g->present_vao);
-        g->glDrawArrays(GL_TRIANGLES, 0, 3);
-        g->glBindVertexArray(0);
-        g->glBindTexture(GL_TEXTURE_2D, 0);
-        g->glUseProgram(0);
+        gles_draw_stats(g, window_width, window_height, viewport_y);
     }
 
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_PRESENT")) {

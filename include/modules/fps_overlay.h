@@ -8,6 +8,9 @@ typedef struct {
     double fps;
     double cpu_pct;
     uint32_t rss_mb;
+    uint32_t available_mb;
+    uint32_t cpu_mhz;
+    uint32_t memory_mhz;
     int width;
     int height;
     bool direct_present;
@@ -43,9 +46,8 @@ void fps_overlay_update(const StatsOverlaySample *sample);
 void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch);
 
 /*
- * Returns the pane rendered into its own RGBA image (top-down, opaque), for
- * backends that present the game through the GPU and cannot compose into the
- * guest framebuffer. Returns NULL when the overlay is disabled.
+ * Returns the bottom stats banner as an opaque, top-down RGBA image for the
+ * presenter. Returns NULL when the overlay is disabled.
  */
 const uint32_t *fps_overlay_image(int *width, int *height);
 
