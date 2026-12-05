@@ -27,4 +27,19 @@ unsigned int SceGxm_take_frame_damage(void);
  */
 bool SceGxm_read_present_frame(uint8_t *rgba, int width, int height);
 
+typedef struct {
+    uint64_t vita_draws;
+    uint64_t gl_draws;
+    uint64_t vertices;
+    uint64_t tex_cache_bytes;
+    uint64_t tex_cache_budget;
+    uint32_t tex_cache_slots_used;
+    uint32_t tex_cache_slots_total;
+    uint32_t tex_cache_hits;
+    uint32_t tex_cache_misses;
+} SceGxmStats;
+
+/* Cumulative draw/vertex counters and live texture cache stats for the overlay. */
+void SceGxm_get_stats(SceGxmStats *stats);
+
 #endif

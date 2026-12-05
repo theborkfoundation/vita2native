@@ -150,7 +150,7 @@ static const Setting g_settings[] = {
     STR("VITA2NATIVE_DEBUG_DUMP_PRESENTED_AT", "comma-separated swap indices to capture"),
     FLAG("VITA2NATIVE_DEBUG_FINISH_PER_FRAME", "glFinish before each readback (skipped by default)"),
     FLAG("VITA2NATIVE_DEBUG_FPS", "log the frame rate once a second"),
-    FLAG("VITA2NATIVE_DEBUG_FPS_OVERLAY", "draw the FPS graph in the corner of the frame"),
+    FLAG("VITA2NATIVE_DEBUG_STATS_OVERLAY", "draw the stats overlay in the corner of the frame"),
     STR("VITA2NATIVE_DEBUG_METRICS_FILE", "append <ms>,<fps>,<frames> per second for fps_chart.py"),
     FLAG("VITA2NATIVE_DEBUG_GL_INFO", "log the GL/EGL vendor, renderer and version"),
     FLAG("VITA2NATIVE_DEBUG_PRESENT", "log direct-present attach and frame handoff"),

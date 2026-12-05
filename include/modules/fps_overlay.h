@@ -4,14 +4,40 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Enabled with VITA2NATIVE_DEBUG_FPS_OVERLAY. */
+typedef struct {
+    double fps;
+    double cpu_pct;
+    uint32_t rss_mb;
+    int width;
+    int height;
+    bool direct_present;
+    unsigned int skipped;
+    unsigned int idle;
+    unsigned int scenes;
+    unsigned int gl_draws;
+    unsigned int vita_draws;
+    unsigned int vertices;
+    uint32_t tex_used_mb;
+    uint32_t tex_budget_mb;
+    uint32_t tex_slots_used;
+    uint32_t tex_slots_total;
+    double tex_hit_pct;
+    double total_ms;
+    double guest_ms;
+    double draw_ms;
+    double end_ms;
+    double present_ms;
+    double vblank_ms;
+} StatsOverlaySample;
+
+/* Enabled with VITA2NATIVE_DEBUG_STATS_OVERLAY. */
 bool fps_overlay_enabled(void);
 
-/* Adds one sample; the display backend calls this once per second. */
-void fps_overlay_add_sample(double fps);
+/* Updates the stats pane; SceDisplay calls this once per second. */
+void fps_overlay_update(const StatsOverlaySample *sample);
 
 /*
- * Draws the debug pane into an A8B8G8R8 framebuffer. `pitch` is in pixels.
+ * Draws the stats pane into an A8B8G8R8 framebuffer. `pitch` is in pixels.
  * The renderer clips to the framebuffer and only touches the pane area.
  */
 void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch);

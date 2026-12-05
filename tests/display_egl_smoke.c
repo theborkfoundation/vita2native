@@ -19,6 +19,7 @@
 
 #include "gfx.h"
 #include "modules/SceDisplay.h"
+#include "modules/SceGxm.h"
 
 #define WIDTH  960
 #define HEIGHT 544
@@ -26,7 +27,7 @@
 /* SceDisplay asks the guest GPU for a presentable render target first and only
    falls back to the guest framebuffer when there is none. This test has no
    guest, so it exercises that fallback. */
-bool SceGxm_get_present_frame(void *base, unsigned int *texture, int *width, int *height)
+bool SceGxm_get_present_frame(const void *base, unsigned int *texture, int *width, int *height)
 {
     (void)base;
     (void)texture;
@@ -49,6 +50,12 @@ bool SceGxm_read_present_frame(uint8_t *rgba, int width, int height)
 unsigned int SceGxm_take_frame_damage(void)
 {
     return 1;
+}
+
+void SceGxm_get_stats(SceGxmStats *stats)
+{
+    if (stats)
+        memset(stats, 0, sizeof(*stats));
 }
 
 /* The save-data dialog is part of SceCommonDialog, which this test links in for

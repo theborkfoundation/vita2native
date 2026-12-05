@@ -67,6 +67,7 @@ static const struct {
     { "r2", BTN_TR2 },
     { "select", BTN_SELECT },
     { "start", BTN_START },
+    { "guide", BTN_MODE },
     { "f1", BTN_TRIGGER_HAPPY1 },
     { "f2", BTN_TRIGGER_HAPPY2 },
     { "f3", BTN_TRIGGER_HAPPY3 },

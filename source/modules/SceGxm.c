@@ -37,6 +37,7 @@
 #include "log.h"
 #include "module.h"
 #include "modules/SceDisplay.h"
+#include "modules/SceGxm.h"
 #include "settings.h"
 #include "spirv_cross_glsl_es.h"
 #include "util.h"
@@ -220,6 +221,10 @@ unsigned int SceGxm_take_frame_damage(void)
 static unsigned int g_profile_draws;
 static unsigned int g_profile_vertices;
 static unsigned int g_profile_uploads;
+/* Cumulative counters advance only during a stats overlay frame sample. */
+static atomic_uint_fast64_t g_stats_vita_draws;
+static atomic_uint_fast64_t g_stats_gl_draws;
+static atomic_uint_fast64_t g_stats_vertices;
 static unsigned int g_f32m_uploads_frame;
 static uint64_t g_f32m_upload_ns_frame;
 static uint64_t g_profile_upload_bytes;
@@ -9032,6 +9037,10 @@ static void gxm_batch_flush(SceGxmContext *context)
 
         g_profile_draws++;
         g_profile_vertices += batch->index_count;
+        if (frame_profile_sample_armed()) {
+            atomic_fetch_add_explicit(&g_stats_gl_draws, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_stats_vertices, batch->index_count, memory_order_relaxed);
+        }
         g_profile_gldraw_ns += gxm_time_ns() - commit_started;
 
         /* Diagnostic: drain after every draw to attribute GPU time to a single
@@ -9717,7 +9726,8 @@ static int gxm_draw_common(SceGxmContext *context, SceGxmPrimitiveType primType,
     SceGxmPolygonMode polygon_mode;
     GxmDrawState state;
     bool can_merge;
-    uint64_t draw_started = gxm_profile_active() ? gxm_time_ns() : 0;
+    uint64_t draw_started =
+        (frame_profile_active() || gxm_profile_active()) ? gxm_time_ns() : 0;
 
     gxm_trace_draw("draw", context, (unsigned int)primType, indexCount, instances, indexData);
 
@@ -9771,6 +9781,8 @@ static int gxm_draw_common(SceGxmContext *context, SceGxmPrimitiveType primType,
         return 0;
 
     atomic_fetch_add_explicit(&g_frame_damage, 1, memory_order_relaxed);
+    if (frame_profile_sample_armed())
+        atomic_fetch_add_explicit(&g_stats_vita_draws, 1, memory_order_relaxed);
     gxm_ensure_shaders(context);
 
     program = gxm_get_linked_program(context->vertex_program, context->fragment_program, &linked);
@@ -9942,6 +9954,10 @@ static int gxm_draw_common(SceGxmContext *context, SceGxmPrimitiveType primType,
                                  (const void *)(uintptr_t)wire_offset);
             g_profile_draws++;
             g_profile_vertices += indexCount;
+            if (frame_profile_sample_armed()) {
+                atomic_fetch_add_explicit(&g_stats_gl_draws, 1, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_stats_vertices, indexCount, memory_order_relaxed);
+            }
             if (draw_started)
                 g_profile_draw_ns += gxm_time_ns() - draw_started;
         }
@@ -11589,6 +11605,29 @@ bool SceGxm_read_present_frame(uint8_t *rgba, int width, int height)
     g_gl->glDeleteFramebuffers(1, &framebuffer);
 
     return complete;
+}
+
+void SceGxm_get_stats(SceGxmStats *stats)
+{
+    uint32_t slots_used = 0;
+
+    if (!stats)
+        return;
+
+    for (unsigned int i = 0; i < GXM_TEXTURE_CACHE_SLOTS; i++) {
+        if (g_texture_cache[i].valid)
+            slots_used++;
+    }
+
+    stats->vita_draws = atomic_load_explicit(&g_stats_vita_draws, memory_order_relaxed);
+    stats->gl_draws = atomic_load_explicit(&g_stats_gl_draws, memory_order_relaxed);
+    stats->vertices = atomic_load_explicit(&g_stats_vertices, memory_order_relaxed);
+    stats->tex_cache_bytes = g_texture_cache_bytes;
+    stats->tex_cache_budget = gxm_texture_cache_budget();
+    stats->tex_cache_slots_used = slots_used;
+    stats->tex_cache_slots_total = GXM_TEXTURE_CACHE_SLOTS;
+    stats->tex_cache_hits = g_texture_cache_hits;
+    stats->tex_cache_misses = g_texture_cache_misses;
 }
 
 int SceGxm_init(HostGpuDevice device)

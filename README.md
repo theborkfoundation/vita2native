@@ -71,6 +71,9 @@ With no title, `vita2native/executable` is loaded from the working directory.
 success, 1 for a runtime failure, and 2 for a usage error — an unknown option, a
 second title, or an empty argument.
 
+Hold a controller's Guide button for 1.5 seconds to exit. On Linux, unmapped
+SDL joysticks can also use `BTN_MODE` when SDL exposes their input-device path.
+
 Vita device paths are remapped below `vita2native/`:
 
 | Vita path | Linux path |
@@ -174,6 +177,7 @@ prints the same table with the current values.
 | Variable | Effect |
 | --- | --- |
 | `VITA2NATIVE_DEBUG_FPS=1` | frame rate, once per second |
+| `VITA2NATIVE_DEBUG_STATS_OVERLAY=1` | on-screen FPS, workload and sampled frame timings |
 | `VITA2NATIVE_DEBUG_PROFILE_FRAME=1` | present / vblank / GXM / guest split |
 | `VITA2NATIVE_DEBUG_PROFILE=1` | GXM draw breakdown |
 | `VITA2NATIVE_DEBUG_GL_CHECK=1` | per-draw `glGetError` checks |

@@ -1,3 +1,5 @@
+#include <stdatomic.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -5,7 +7,8 @@
 #include "frame_profile.h"
 #include "settings.h"
 
-static int g_enabled = -1;
+static pthread_once_t g_enabled_once = PTHREAD_ONCE_INIT;
+static bool g_enabled;
 
 static uint64_t g_last_present_ns;
 static uint64_t g_last_log_ns;
@@ -19,11 +22,37 @@ static unsigned int g_frames;
 static unsigned int g_vblank_calls;
 static unsigned int g_scenes;
 
+/* Single-frame sample accumulators used by the 1 Hz stats overlay. */
+static atomic_bool g_sample_armed;
+static pthread_mutex_t g_sample_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool g_sample_ready;
+static uint64_t g_sample_start_ns;
+static uint64_t g_sample_vblank_ns;
+static uint64_t g_sample_draw_ns;
+static uint64_t g_sample_scene_ns;
+static unsigned int g_sample_vblank_calls;
+static unsigned int g_sample_scenes;
+static FrameProfileSample g_sample_result;
+
+static void frame_profile_init_enabled(void)
+{
+    g_enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_PROFILE_FRAME");
+}
+
 bool frame_profile_enabled(void)
 {
-    if (g_enabled < 0)
-        g_enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_PROFILE_FRAME");
-    return g_enabled != 0;
+    pthread_once(&g_enabled_once, frame_profile_init_enabled);
+    return g_enabled;
+}
+
+bool frame_profile_sample_armed(void)
+{
+    return atomic_load_explicit(&g_sample_armed, memory_order_relaxed);
+}
+
+bool frame_profile_active(void)
+{
+    return frame_profile_enabled() || frame_profile_sample_armed();
 }
 
 uint64_t frame_profile_now_ns(void)
@@ -42,26 +71,77 @@ static void add_u64(uint64_t *value, uint64_t amount)
     __sync_fetch_and_add(value, amount);
 }
 
+void frame_profile_begin_sample(uint64_t now_ns)
+{
+    pthread_mutex_lock(&g_sample_lock);
+    g_sample_vblank_ns = 0;
+    g_sample_draw_ns = 0;
+    g_sample_scene_ns = 0;
+    g_sample_vblank_calls = 0;
+    g_sample_scenes = 0;
+    g_sample_start_ns = now_ns;
+    g_sample_ready = false;
+    atomic_store_explicit(&g_sample_armed, true, memory_order_release);
+    pthread_mutex_unlock(&g_sample_lock);
+}
+
+bool frame_profile_take_sample(FrameProfileSample *out)
+{
+    bool ready;
+
+    pthread_mutex_lock(&g_sample_lock);
+    ready = g_sample_ready;
+    if (ready) {
+        if (out)
+            *out = g_sample_result;
+        g_sample_ready = false;
+    }
+    pthread_mutex_unlock(&g_sample_lock);
+    return ready;
+}
+
 void frame_profile_add_draw(uint64_t ns)
 {
     if (frame_profile_enabled())
         add_u64(&g_draw_ns, ns);
+    if (frame_profile_sample_armed()) {
+        pthread_mutex_lock(&g_sample_lock);
+        if (frame_profile_sample_armed())
+            g_sample_draw_ns += ns;
+        pthread_mutex_unlock(&g_sample_lock);
+    }
 }
 
 void frame_profile_add_scene(uint64_t ns)
 {
-    if (!frame_profile_enabled())
-        return;
-    add_u64(&g_scene_ns, ns);
-    __sync_fetch_and_add(&g_scenes, 1);
+    if (frame_profile_enabled()) {
+        add_u64(&g_scene_ns, ns);
+        __sync_fetch_and_add(&g_scenes, 1);
+    }
+    if (frame_profile_sample_armed()) {
+        pthread_mutex_lock(&g_sample_lock);
+        if (frame_profile_sample_armed()) {
+            g_sample_scene_ns += ns;
+            g_sample_scenes++;
+        }
+        pthread_mutex_unlock(&g_sample_lock);
+    }
 }
 
 void frame_profile_add_vblank_wait(uint64_t ns)
 {
-    if (!frame_profile_enabled())
-        return;
-    add_u64(&g_vblank_ns, ns);
-    __sync_fetch_and_add(&g_vblank_calls, 1);
+    if (frame_profile_enabled()) {
+        add_u64(&g_vblank_ns, ns);
+        __sync_fetch_and_add(&g_vblank_calls, 1);
+    }
+    if (frame_profile_sample_armed()) {
+        pthread_mutex_lock(&g_sample_lock);
+        if (frame_profile_sample_armed()) {
+            g_sample_vblank_ns += ns;
+            g_sample_vblank_calls++;
+        }
+        pthread_mutex_unlock(&g_sample_lock);
+    }
 }
 
 void frame_profile_add_flip_wait(uint64_t ns)
@@ -74,6 +154,34 @@ void frame_profile_present(uint64_t present_ns, uint64_t now_ns)
 {
     uint64_t interval;
     double frames;
+
+    if (frame_profile_sample_armed()) {
+        pthread_mutex_lock(&g_sample_lock);
+        if (frame_profile_sample_armed()) {
+            double total_ms =
+                now_ns > g_sample_start_ns ? (double)(now_ns - g_sample_start_ns) / 1e6 : 0.0;
+            double draw_ms = (double)g_sample_draw_ns / 1e6;
+            double end_ms = (double)g_sample_scene_ns / 1e6;
+            double pres_ms = (double)present_ns / 1e6;
+            double vblank_ms = (double)g_sample_vblank_ns / 1e6;
+            double guest_ms = total_ms - draw_ms - end_ms - pres_ms - vblank_ms;
+
+            if (guest_ms < 0.0)
+                guest_ms = 0.0;
+
+            g_sample_result.total_ms = total_ms;
+            g_sample_result.guest_ms = guest_ms;
+            g_sample_result.draw_ms = draw_ms;
+            g_sample_result.end_ms = end_ms;
+            g_sample_result.present_ms = pres_ms;
+            g_sample_result.vblank_ms = vblank_ms;
+            g_sample_result.scenes = g_sample_scenes;
+            g_sample_result.vblank_calls = g_sample_vblank_calls;
+            g_sample_ready = true;
+            atomic_store_explicit(&g_sample_armed, false, memory_order_release);
+        }
+        pthread_mutex_unlock(&g_sample_lock);
+    }
 
     if (!frame_profile_enabled())
         return;

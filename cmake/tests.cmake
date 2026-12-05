@@ -66,6 +66,10 @@ vita2native_add_smoke(settings_smoke
 vita2native_add_smoke(frame_skip_smoke
     SOURCES tests/frame_skip_smoke.c source/frame_skip.c)
 
+vita2native_add_smoke(frame_profile_smoke
+    SOURCES tests/frame_profile_smoke.c source/frame_profile.c
+    LIBS pthread)
+
 vita2native_add_smoke(cli_smoke
     SOURCES tests/cli_smoke.c source/cli.c external/argparse/argparse.c
     INCLUDES external/argparse)

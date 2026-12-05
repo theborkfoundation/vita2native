@@ -1,9 +1,12 @@
 /*
- * FPS debug pane.
+ * Stats debug overlay.
  *
- * The pane is composed directly into the guest framebuffer, like the system
- * dialog overlay, so it appears on top of the game on every display backend
- * (KMSDRM, X11 or headless captures) without an extra GPU pass.
+ * Replaces the old FPS-only graph with a 1 Hz sampled runtime summary and
+ * single-frame timing breakdown rendered in a compact 5x7 monospace font.
+ *
+ * The pane is composed directly into the guest framebuffer (fallback path) or
+ * uploaded as a standalone RGBA texture for direct GPU presentation, so it
+ * appears on top of the game on every display backend.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,39 +14,142 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "font8x8_basic.h"
 #include "modules/fps_overlay.h"
 #include "settings.h"
 
-#define FPS_HISTORY 60
 #define PANEL_WIDTH 232
-#define PANEL_HEIGHT 112
+#define PANEL_HEIGHT 105
 #define PANEL_MARGIN 8
-#define GRAPH_WIDTH (PANEL_WIDTH - 20)
-#define GRAPH_HEIGHT 58
+#define PANEL_PAD_X 8
+#define BAR_WIDTH (PANEL_WIDTH - 2 * PANEL_PAD_X)
+#define BAR_HEIGHT 7
+#define CHAR_W 5
+#define CHAR_H 7
+#define CHAR_ADV 6
 
-static double g_history[FPS_HISTORY];
-static int g_head;
-static int g_count;
+static StatsOverlaySample g_sample;
+static bool g_has_sample;
+static bool g_image_dirty = true;
+
+/*
+ * Compact 5x7 monospace ASCII font (columns, LSB = top row).
+ * Covers printable ASCII 0x20 (' ') through 0x7E ('~').
+ */
+static const uint8_t g_font5x7[95][5] = {
+    {0x00, 0x00, 0x00, 0x00, 0x00}, /* ' ' */
+    {0x00, 0x00, 0x5F, 0x00, 0x00}, /* '!' */
+    {0x00, 0x07, 0x00, 0x07, 0x00}, /* '"' */
+    {0x14, 0x7F, 0x14, 0x7F, 0x14}, /* '#' */
+    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, /* '$' */
+    {0x23, 0x13, 0x08, 0x64, 0x62}, /* '%' */
+    {0x36, 0x49, 0x55, 0x22, 0x50}, /* '&' */
+    {0x00, 0x05, 0x03, 0x00, 0x00}, /* ''' */
+    {0x00, 0x1C, 0x22, 0x41, 0x00}, /* '(' */
+    {0x00, 0x41, 0x22, 0x1C, 0x00}, /* ')' */
+    {0x14, 0x08, 0x3E, 0x08, 0x14}, /* '*' */
+    {0x08, 0x08, 0x3E, 0x08, 0x08}, /* '+' */
+    {0x00, 0x50, 0x30, 0x00, 0x00}, /* ',' */
+    {0x08, 0x08, 0x08, 0x08, 0x08}, /* '-' */
+    {0x00, 0x60, 0x60, 0x00, 0x00}, /* '.' */
+    {0x20, 0x10, 0x08, 0x04, 0x02}, /* '/' */
+    {0x3E, 0x51, 0x49, 0x45, 0x3E}, /* '0' */
+    {0x00, 0x42, 0x7F, 0x40, 0x00}, /* '1' */
+    {0x42, 0x61, 0x51, 0x49, 0x46}, /* '2' */
+    {0x21, 0x41, 0x45, 0x4B, 0x31}, /* '3' */
+    {0x18, 0x14, 0x12, 0x7F, 0x10}, /* '4' */
+    {0x27, 0x45, 0x45, 0x45, 0x39}, /* '5' */
+    {0x3C, 0x4A, 0x49, 0x49, 0x30}, /* '6' */
+    {0x01, 0x71, 0x09, 0x05, 0x03}, /* '7' */
+    {0x36, 0x49, 0x49, 0x49, 0x36}, /* '8' */
+    {0x06, 0x49, 0x49, 0x29, 0x1E}, /* '9' */
+    {0x00, 0x36, 0x36, 0x00, 0x00}, /* ':' */
+    {0x00, 0x56, 0x36, 0x00, 0x00}, /* ';' */
+    {0x08, 0x14, 0x22, 0x41, 0x00}, /* '<' */
+    {0x14, 0x14, 0x14, 0x14, 0x14}, /* '=' */
+    {0x00, 0x41, 0x22, 0x14, 0x08}, /* '>' */
+    {0x02, 0x01, 0x51, 0x09, 0x06}, /* '?' */
+    {0x32, 0x49, 0x79, 0x41, 0x3E}, /* '@' */
+    {0x7E, 0x11, 0x11, 0x11, 0x7E}, /* 'A' */
+    {0x7F, 0x49, 0x49, 0x49, 0x36}, /* 'B' */
+    {0x3E, 0x41, 0x41, 0x41, 0x22}, /* 'C' */
+    {0x7F, 0x41, 0x41, 0x22, 0x1C}, /* 'D' */
+    {0x7F, 0x49, 0x49, 0x49, 0x41}, /* 'E' */
+    {0x7F, 0x09, 0x09, 0x09, 0x01}, /* 'F' */
+    {0x3E, 0x41, 0x49, 0x49, 0x7A}, /* 'G' */
+    {0x7F, 0x08, 0x08, 0x08, 0x7F}, /* 'H' */
+    {0x00, 0x41, 0x7F, 0x41, 0x00}, /* 'I' */
+    {0x20, 0x40, 0x41, 0x3F, 0x01}, /* 'J' */
+    {0x7F, 0x08, 0x14, 0x22, 0x41}, /* 'K' */
+    {0x7F, 0x40, 0x40, 0x40, 0x40}, /* 'L' */
+    {0x7F, 0x02, 0x0C, 0x02, 0x7F}, /* 'M' */
+    {0x7F, 0x04, 0x08, 0x10, 0x7F}, /* 'N' */
+    {0x3E, 0x41, 0x41, 0x41, 0x3E}, /* 'O' */
+    {0x7F, 0x09, 0x09, 0x09, 0x06}, /* 'P' */
+    {0x3E, 0x41, 0x51, 0x21, 0x5E}, /* 'Q' */
+    {0x7F, 0x09, 0x19, 0x29, 0x46}, /* 'R' */
+    {0x46, 0x49, 0x49, 0x49, 0x31}, /* 'S' */
+    {0x01, 0x01, 0x7F, 0x01, 0x01}, /* 'T' */
+    {0x3F, 0x40, 0x40, 0x40, 0x3F}, /* 'U' */
+    {0x1F, 0x20, 0x40, 0x20, 0x1F}, /* 'V' */
+    {0x3F, 0x40, 0x38, 0x40, 0x3F}, /* 'W' */
+    {0x63, 0x14, 0x08, 0x14, 0x63}, /* 'X' */
+    {0x07, 0x08, 0x70, 0x08, 0x07}, /* 'Y' */
+    {0x61, 0x51, 0x49, 0x45, 0x43}, /* 'Z' */
+    {0x00, 0x7F, 0x41, 0x41, 0x00}, /* '[' */
+    {0x02, 0x04, 0x08, 0x10, 0x20}, /* '\' */
+    {0x00, 0x41, 0x41, 0x7F, 0x00}, /* ']' */
+    {0x04, 0x02, 0x01, 0x02, 0x04}, /* '^' */
+    {0x40, 0x40, 0x40, 0x40, 0x40}, /* '_' */
+    {0x00, 0x01, 0x02, 0x04, 0x00}, /* '`' */
+    {0x20, 0x54, 0x54, 0x54, 0x78}, /* 'a' */
+    {0x7F, 0x48, 0x44, 0x44, 0x38}, /* 'b' */
+    {0x38, 0x44, 0x44, 0x44, 0x20}, /* 'c' */
+    {0x38, 0x44, 0x44, 0x48, 0x7F}, /* 'd' */
+    {0x38, 0x54, 0x54, 0x54, 0x18}, /* 'e' */
+    {0x08, 0x7E, 0x09, 0x01, 0x02}, /* 'f' */
+    {0x0C, 0x52, 0x52, 0x52, 0x3E}, /* 'g' */
+    {0x7F, 0x08, 0x04, 0x04, 0x78}, /* 'h' */
+    {0x00, 0x44, 0x7D, 0x40, 0x00}, /* 'i' */
+    {0x20, 0x40, 0x44, 0x3D, 0x00}, /* 'j' */
+    {0x7F, 0x10, 0x28, 0x44, 0x00}, /* 'k' */
+    {0x00, 0x41, 0x7F, 0x40, 0x00}, /* 'l' */
+    {0x7C, 0x04, 0x18, 0x04, 0x78}, /* 'm' */
+    {0x7C, 0x08, 0x04, 0x04, 0x78}, /* 'n' */
+    {0x38, 0x44, 0x44, 0x44, 0x38}, /* 'o' */
+    {0x7C, 0x14, 0x14, 0x14, 0x08}, /* 'p' */
+    {0x08, 0x14, 0x14, 0x18, 0x7C}, /* 'q' */
+    {0x7C, 0x08, 0x04, 0x04, 0x08}, /* 'r' */
+    {0x48, 0x54, 0x54, 0x54, 0x20}, /* 's' */
+    {0x04, 0x3F, 0x44, 0x40, 0x20}, /* 't' */
+    {0x3C, 0x40, 0x40, 0x20, 0x7C}, /* 'u' */
+    {0x1C, 0x20, 0x40, 0x20, 0x1C}, /* 'v' */
+    {0x3C, 0x40, 0x30, 0x40, 0x3C}, /* 'w' */
+    {0x44, 0x28, 0x10, 0x28, 0x44}, /* 'x' */
+    {0x0C, 0x50, 0x50, 0x50, 0x3C}, /* 'y' */
+    {0x44, 0x64, 0x54, 0x4C, 0x44}, /* 'z' */
+    {0x00, 0x08, 0x36, 0x41, 0x00}, /* '{' */
+    {0x00, 0x00, 0x7F, 0x00, 0x00}, /* '|' */
+    {0x00, 0x41, 0x36, 0x08, 0x00}, /* '}' */
+    {0x10, 0x08, 0x08, 0x10, 0x08}, /* '~' */
+};
 
 bool fps_overlay_enabled(void)
 {
     static int enabled = -1;
 
     if (enabled < 0)
-        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_FPS_OVERLAY");
+        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_STATS_OVERLAY");
     return enabled != 0;
 }
 
-void fps_overlay_add_sample(double fps)
+void fps_overlay_update(const StatsOverlaySample *sample)
 {
-    if (!fps_overlay_enabled())
+    if (!fps_overlay_enabled() || !sample)
         return;
 
-    g_history[g_head] = fps;
-    g_head = (g_head + 1) % FPS_HISTORY;
-    if (g_count < FPS_HISTORY)
-        g_count++;
+    g_sample = *sample;
+    g_has_sample = true;
+    g_image_dirty = true;
 }
 
 static uint32_t rgb_pixel(uint8_t r, uint8_t g, uint8_t b)
@@ -84,91 +190,94 @@ static void fill_rect(uint32_t *pixels, int width, int height, int pitch, int x,
     }
 }
 
+static void fill_solid(uint32_t *pixels, int width, int height, int pitch, int x, int y, int w,
+                       int h, uint32_t color)
+{
+    for (int row = 0; row < h; row++) {
+        int py = y + row;
+
+        if (py < 0 || py >= height)
+            continue;
+        for (int col = 0; col < w; col++) {
+            int px = x + col;
+
+            if (px >= 0 && px < width)
+                pixels[(size_t)py * (size_t)pitch + px] = color;
+        }
+    }
+}
+
 static void draw_char(uint32_t *pixels, int width, int height, int pitch, int x, int y, char c,
-                      int scale, uint32_t color)
+                      uint32_t color)
 {
     int glyph = (unsigned char)c;
 
-    if (glyph < 32 || glyph > 127)
+    if (glyph < 32 || glyph > 126)
         glyph = '?';
+    glyph -= 32;
 
-    for (int row = 0; row < 8; row++) {
-        unsigned int bits = (unsigned char)font8x8_basic[glyph][row];
+    for (int col = 0; col < CHAR_W; col++) {
+        uint8_t bits = g_font5x7[glyph][col];
 
-        for (int col = 0; col < 8; col++) {
-            if (bits & (1u << col)) {
-                for (int sy = 0; sy < scale; sy++) {
-                    for (int sx = 0; sx < scale; sx++) {
-                        int px = x + col * scale + sx;
-                        int py = y + row * scale + sy;
+        for (int row = 0; row < CHAR_H; row++) {
+            if (bits & (1u << row)) {
+                int px = x + col;
+                int py = y + row;
 
-                        if (px >= 0 && py >= 0 && px < width && py < height)
-                            pixels[(size_t)py * (size_t)pitch + px] = color;
-                    }
-                }
+                if (px >= 0 && py >= 0 && px < width && py < height)
+                    pixels[(size_t)py * (size_t)pitch + px] = color;
             }
         }
     }
 }
 
 static void draw_text(uint32_t *pixels, int width, int height, int pitch, int x, int y,
-                      const char *text, int scale, uint32_t color)
+                      const char *text, uint32_t color)
 {
     int cursor = x;
 
     for (const char *p = text; *p; p++) {
-        draw_char(pixels, width, height, pitch, cursor, y, *p, scale, color);
-        cursor += 8 * scale;
+        draw_char(pixels, width, height, pitch, cursor, y, *p, color);
+        cursor += CHAR_ADV;
     }
 }
 
-static void draw_line(uint32_t *pixels, int width, int height, int pitch, int x0, int y0, int x1,
-                      int y1, uint32_t color)
+static void format_count(char *buf, size_t size, unsigned int count)
 {
-    int dx = abs(x1 - x0);
-    int sx = x0 < x1 ? 1 : -1;
-    int dy = -abs(y1 - y0);
-    int sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-
-    for (;;) {
-        if (x0 >= 0 && y0 >= 0 && x0 < width && y0 < height)
-            pixels[(size_t)y0 * (size_t)pitch + x0] = color;
-
-        if (x0 == x1 && y0 == y1)
-            break;
-
-        {
-            int e2 = 2 * err;
-
-            if (e2 >= dy) {
-                err += dy;
-                x0 += sx;
-            }
-            if (e2 <= dx) {
-                err += dx;
-                y0 += sy;
-            }
-        }
-    }
+    if (count >= 1000000u)
+        snprintf(buf, size, "%.1fM", (double)count / 1e6);
+    else if (count >= 10000u)
+        snprintf(buf, size, "%.0fk", (double)count / 1e3);
+    else if (count >= 1000u)
+        snprintf(buf, size, "%.1fk", (double)count / 1e3);
+    else
+        snprintf(buf, size, "%u", count);
 }
 
-static double history_at(int index)
+static void draw_timing_entry(uint32_t *pixels, int width, int height, int pitch, int x, int y,
+                              uint32_t swatch, const char *label, double ms, uint32_t text_color)
 {
-    int slot = (g_head - g_count + index + 2 * FPS_HISTORY) % FPS_HISTORY;
+    char line[24];
 
-    return g_history[slot];
+    fill_solid(pixels, width, height, pitch, x, y + 1, 5, 5, swatch);
+    snprintf(line, sizeof(line), "%-5s %4.1fms", label, ms);
+    draw_text(pixels, width, height, pitch, x + 7, y, line, text_color);
 }
 
 void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch)
 {
     int panel_x, panel_y;
-    int graph_x, graph_y;
-    char line[64];
-    double current = g_count > 0 ? history_at(g_count - 1) : 0.0;
-    double total = 0.0;
-    double maximum = 1.0;
-    int max_scale;
+    int x0, y0;
+    char line[48];
+    char vtx_buf[16];
+    const uint32_t c_title = rgb_pixel(88, 166, 255);
+    const uint32_t c_text = rgb_pixel(225, 232, 240);
+    const uint32_t c_muted = rgb_pixel(155, 164, 174);
+    const uint32_t c_guest = rgb_pixel(88, 166, 255);
+    const uint32_t c_draw = rgb_pixel(240, 136, 62);
+    const uint32_t c_end = rgb_pixel(188, 140, 255);
+    const uint32_t c_present = rgb_pixel(63, 185, 80);
+    const uint32_t c_vblank = rgb_pixel(139, 148, 158);
 
     if (!fps_overlay_enabled() || !pixels || width <= 0 || height <= 0 || pitch < width)
         return;
@@ -180,67 +289,109 @@ void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch)
     if (panel_y + PANEL_HEIGHT > height)
         panel_y = height > PANEL_HEIGHT ? height - PANEL_HEIGHT : 0;
 
-    fill_rect(pixels, width, height, pitch, panel_x, panel_y, PANEL_WIDTH, PANEL_HEIGHT, 0, 0, 0,
-              190);
+    fill_rect(pixels, width, height, pitch, panel_x, panel_y, PANEL_WIDTH, PANEL_HEIGHT, 48, 54, 61,
+              210);
     fill_rect(pixels, width, height, pitch, panel_x + 1, panel_y + 1, PANEL_WIDTH - 2,
-              PANEL_HEIGHT - 2, 28, 32, 38, 150);
+              PANEL_HEIGHT - 2, 14, 17, 23, 210);
 
-    for (int i = 0; i < g_count; i++) {
-        double sample = history_at(i);
+    x0 = panel_x + PANEL_PAD_X;
+    y0 = panel_y + 6;
 
-        total += sample;
-        if (sample > maximum)
-            maximum = sample;
+    if (!g_has_sample) {
+        draw_text(pixels, width, height, pitch, x0, y0, "STATS", c_title);
+        draw_text(pixels, width, height, pitch, x0, y0 + 14, "Sampling (1s)...", c_muted);
+        return;
     }
 
-    snprintf(line, sizeof(line), "FPS %.1f", current);
-    draw_text(pixels, width, height, pitch, panel_x + 10, panel_y + 8, line, 2,
-              rgb_pixel(88, 166, 255));
+    /* Line 1: FPS, CPU %, RSS. */
+    snprintf(line, sizeof(line), "FPS %5.1f", g_sample.fps);
+    draw_text(pixels, width, height, pitch, x0, y0, line, c_title);
+    snprintf(line, sizeof(line), "CPU %3.0f%%  RSS %uM", g_sample.cpu_pct, g_sample.rss_mb);
+    draw_text(pixels, width, height, pitch, x0 + 11 * CHAR_ADV, y0, line, c_text);
 
-    snprintf(line, sizeof(line), "avg %.1f  max %.1f", g_count ? total / g_count : 0.0, maximum);
-    draw_text(pixels, width, height, pitch, panel_x + 10, panel_y + 30, line, 1,
-              rgb_pixel(201, 209, 217));
+    /* Line 2: Resolution, present path, skip/idle counts. */
+    snprintf(line, sizeof(line), "%dx%d %-2s  Skp %-3u Idl %u", g_sample.width, g_sample.height,
+             g_sample.direct_present ? "GL" : "FB", g_sample.skipped, g_sample.idle);
+    draw_text(pixels, width, height, pitch, x0, y0 + 10, line, c_text);
 
-    graph_x = panel_x + 10;
-    graph_y = panel_y + 44;
-    fill_rect(pixels, width, height, pitch, graph_x, graph_y, GRAPH_WIDTH, GRAPH_HEIGHT, 8, 10, 14,
-              190);
+    /* Line 3: Sampled frame GXM workload. */
+    format_count(vtx_buf, sizeof(vtx_buf), g_sample.vertices);
+    snprintf(line, sizeof(line), "Scn %-2u Drw %u/%u  Vtx %s", g_sample.scenes,
+             g_sample.gl_draws, g_sample.vita_draws, vtx_buf);
+    draw_text(pixels, width, height, pitch, x0, y0 + 20, line, c_text);
 
-    max_scale = (int)maximum + 1;
-    if (max_scale < 10)
-        max_scale = 10;
+    /* Line 4: Texture cache usage and hit rate. */
+    snprintf(line, sizeof(line), "Tex %u/%uM (%u/%u) Hit %.0f%%", g_sample.tex_used_mb,
+             g_sample.tex_budget_mb, g_sample.tex_slots_used, g_sample.tex_slots_total,
+             g_sample.tex_hit_pct);
+    draw_text(pixels, width, height, pitch, x0, y0 + 30, line, c_muted);
 
-    for (int i = 1; i < 4; i++) {
-        int y = graph_y + (GRAPH_HEIGHT * i) / 4;
+    /* Divider. */
+    fill_solid(pixels, width, height, pitch, x0, y0 + 41, BAR_WIDTH, 1, rgb_pixel(48, 54, 61));
 
-        fill_rect(pixels, width, height, pitch, graph_x, y, GRAPH_WIDTH, 1, 48, 54, 61, 160);
-    }
+    /* Sampled frame timing header. */
+    snprintf(line, sizeof(line), "Sampled frame: %.1fms (%.0f%% 60Hz)", g_sample.total_ms,
+             g_sample.total_ms * 100.0 / 16.666667);
+    draw_text(pixels, width, height, pitch, x0, y0 + 45, line, c_text);
 
-    for (int i = 0; i < g_count; i++) {
-        double sample = history_at(i);
-        int x = graph_x + (g_count > 1 ? (GRAPH_WIDTH - 1) * i / (g_count - 1) : 0);
-        int y = graph_y + GRAPH_HEIGHT - 1 - (int)(sample * (GRAPH_HEIGHT - 1) / max_scale);
+    /* Stacked timing bar. */
+    {
+        int bar_y = y0 + 55;
+        double scale_ms = g_sample.total_ms > 16.666667 ? g_sample.total_ms : 16.666667;
+        const struct {
+            double ms;
+            uint32_t color;
+        } segs[5] = {
+            {g_sample.guest_ms, c_guest},
+            {g_sample.draw_ms, c_draw},
+            {g_sample.end_ms, c_end},
+            {g_sample.present_ms, c_present},
+            {g_sample.vblank_ms, c_vblank},
+        };
+        double acc_ms = 0.0;
+        int prev_x = x0;
 
-        if (y < graph_y)
-            y = graph_y;
-        if (y >= graph_y + GRAPH_HEIGHT)
-            y = graph_y + GRAPH_HEIGHT - 1;
+        fill_solid(pixels, width, height, pitch, x0, bar_y, BAR_WIDTH, BAR_HEIGHT,
+                   rgb_pixel(26, 31, 38));
 
-        if (i > 0) {
-            double previous = history_at(i - 1);
-            int px = graph_x + (GRAPH_WIDTH - 1) * (i - 1) / (g_count - 1);
-            int py = graph_y + GRAPH_HEIGHT - 1 -
-                     (int)(previous * (GRAPH_HEIGHT - 1) / max_scale);
+        for (int i = 0; i < 5; i++) {
+            int next_x;
 
-            if (py < graph_y)
-                py = graph_y;
-            if (py >= graph_y + GRAPH_HEIGHT)
-                py = graph_y + GRAPH_HEIGHT - 1;
-            draw_line(pixels, width, height, pitch, px, py, x, y, rgb_pixel(88, 166, 255));
+            acc_ms += segs[i].ms;
+            next_x = x0 + (int)(acc_ms / scale_ms * BAR_WIDTH + 0.5);
+            if (next_x > x0 + BAR_WIDTH)
+                next_x = x0 + BAR_WIDTH;
+            if (next_x > prev_x) {
+                fill_solid(pixels, width, height, pitch, prev_x, bar_y, next_x - prev_x,
+                           BAR_HEIGHT, segs[i].color);
+                prev_x = next_x;
+            }
         }
 
-        fill_rect(pixels, width, height, pitch, x, y, 2, 2, 88, 166, 255, 255);
+        if (g_sample.total_ms > 16.666667) {
+            int budget_x = x0 + (int)(16.666667 / scale_ms * BAR_WIDTH + 0.5);
+
+            if (budget_x > x0 && budget_x < x0 + BAR_WIDTH)
+                fill_solid(pixels, width, height, pitch, budget_x, bar_y - 1, 1, BAR_HEIGHT + 2,
+                           rgb_pixel(255, 255, 255));
+        }
     }
+
+    /* Breakdown legend & timings (two compact columns). */
+    draw_timing_entry(pixels, width, height, pitch, x0, y0 + 66, c_guest, "Guest",
+                      g_sample.guest_ms, c_text);
+    draw_timing_entry(pixels, width, height, pitch, x0 + 112, y0 + 66, c_draw, "Draw",
+                      g_sample.draw_ms, c_text);
+
+    draw_timing_entry(pixels, width, height, pitch, x0, y0 + 76, c_end, "End", g_sample.end_ms,
+                      c_text);
+    draw_timing_entry(pixels, width, height, pitch, x0 + 112, y0 + 76, c_present, "Pres",
+                      g_sample.present_ms, c_text);
+
+    draw_timing_entry(pixels, width, height, pitch, x0, y0 + 86, c_vblank, "Vblk",
+                      g_sample.vblank_ms, c_text);
+    snprintf(line, sizeof(line), "Total %4.1fms", g_sample.total_ms);
+    draw_text(pixels, width, height, pitch, x0 + 112 + 7, y0 + 86, line, c_muted);
 }
 
 const uint32_t *fps_overlay_image(int *width, int *height)
@@ -250,10 +401,13 @@ const uint32_t *fps_overlay_image(int *width, int *height)
     if (!fps_overlay_enabled())
         return NULL;
 
-    /* The pane is opaque after compositing onto a black canvas; render into a
-       standalone image so GPU presentation can draw it over the game. */
-    memset(image, 0, sizeof(image));
-    fps_overlay_render(image, PANEL_WIDTH, PANEL_HEIGHT, PANEL_WIDTH);
+    if (g_image_dirty) {
+        /* The pane is opaque after compositing onto a black canvas; render into a
+           standalone image so GPU presentation can draw it over the game. */
+        memset(image, 0, sizeof(image));
+        fps_overlay_render(image, PANEL_WIDTH, PANEL_HEIGHT, PANEL_WIDTH);
+        g_image_dirty = false;
+    }
 
     if (width)
         *width = PANEL_WIDTH;

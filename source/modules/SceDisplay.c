@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "frame_profile.h"
 #include "frame_skip.h"
@@ -330,6 +332,76 @@ static bool g_present_valid;
 static unsigned int g_present_age = 10;
 static unsigned int g_idle_presents;
 
+static StatsOverlaySample g_pending_overlay;
+static SceGxmStats g_sample_gxm_base;
+static bool g_overlay_sample_pending;
+static int g_last_present_w;
+static int g_last_present_h;
+static bool g_last_present_direct;
+
+static uint64_t process_cpu_us(void)
+{
+    struct rusage ru;
+
+    if (getrusage(RUSAGE_SELF, &ru) != 0)
+        return 0;
+    return ((uint64_t)ru.ru_utime.tv_sec + (uint64_t)ru.ru_stime.tv_sec) * 1000000ull +
+           (uint64_t)ru.ru_utime.tv_usec + (uint64_t)ru.ru_stime.tv_usec;
+}
+
+static uint32_t process_rss_mb(void)
+{
+    FILE *file = fopen("/proc/self/statm", "r");
+    unsigned long size_pages = 0;
+    unsigned long rss_pages = 0;
+    long page_size;
+
+    if (!file)
+        return 0;
+    if (fscanf(file, "%lu %lu", &size_pages, &rss_pages) != 2)
+        rss_pages = 0;
+    fclose(file);
+
+    page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0)
+        page_size = 4096;
+    return (uint32_t)(((uint64_t)rss_pages * (uint64_t)page_size) / (1024ull * 1024ull));
+}
+
+static void finalize_overlay_sample(const FrameProfileSample *fp)
+{
+    SceGxmStats gxm_now;
+    uint64_t total_lookups;
+
+    memset(&gxm_now, 0, sizeof(gxm_now));
+    SceGxm_get_stats(&gxm_now);
+
+    g_pending_overlay.width = g_last_present_w > 0 ? g_last_present_w : (int)g_vita_conf_fb.width;
+    g_pending_overlay.height =
+        g_last_present_h > 0 ? g_last_present_h : (int)g_vita_conf_fb.height;
+    g_pending_overlay.direct_present = g_last_present_direct;
+    g_pending_overlay.scenes = fp->scenes;
+    g_pending_overlay.gl_draws = (unsigned int)(gxm_now.gl_draws - g_sample_gxm_base.gl_draws);
+    g_pending_overlay.vita_draws =
+        (unsigned int)(gxm_now.vita_draws - g_sample_gxm_base.vita_draws);
+    g_pending_overlay.vertices = (unsigned int)(gxm_now.vertices - g_sample_gxm_base.vertices);
+    g_pending_overlay.tex_used_mb = (uint32_t)(gxm_now.tex_cache_bytes / (1024ull * 1024ull));
+    g_pending_overlay.tex_budget_mb = (uint32_t)(gxm_now.tex_cache_budget / (1024ull * 1024ull));
+    g_pending_overlay.tex_slots_used = gxm_now.tex_cache_slots_used;
+    g_pending_overlay.tex_slots_total = gxm_now.tex_cache_slots_total;
+    total_lookups = (uint64_t)gxm_now.tex_cache_hits + (uint64_t)gxm_now.tex_cache_misses;
+    g_pending_overlay.tex_hit_pct =
+        total_lookups > 0 ? (double)gxm_now.tex_cache_hits * 100.0 / (double)total_lookups : 0.0;
+    g_pending_overlay.total_ms = fp->total_ms;
+    g_pending_overlay.guest_ms = fp->guest_ms;
+    g_pending_overlay.draw_ms = fp->draw_ms;
+    g_pending_overlay.end_ms = fp->end_ms;
+    g_pending_overlay.present_ms = fp->present_ms;
+    g_pending_overlay.vblank_ms = fp->vblank_ms;
+
+    fps_overlay_update(&g_pending_overlay);
+}
+
 static bool capture_active(void)
 {
     if (!g_dump_initialised)
@@ -340,6 +412,7 @@ static bool capture_active(void)
 static void display_log_fps(void)
 {
     static uint64_t last_ns;
+    static uint64_t last_cpu_us;
     static unsigned int frames;
     static bool ready;
     static bool enabled;
@@ -364,6 +437,8 @@ static void display_log_fps(void)
 
     if (!last_ns) {
         last_ns = now;
+        if (overlay_enabled)
+            last_cpu_us = process_cpu_us();
         return;
     }
 
@@ -371,12 +446,16 @@ static void display_log_fps(void)
     if (now - last_ns >= 1000000000ull) {
         const double elapsed = (double)(now - last_ns) / 1e9;
         const double fps = (double)frames / elapsed;
+        unsigned int skipped = 0;
+        unsigned int idle = 0;
+
+        if (enabled || overlay_enabled) {
+            skipped = frame_skip_take_skipped();
+            idle = g_idle_presents;
+            g_idle_presents = 0;
+        }
 
         if (enabled) {
-            unsigned int skipped = frame_skip_take_skipped();
-            unsigned int idle = g_idle_presents;
-
-            g_idle_presents = 0;
             if (skipped || idle)
                 LOG("SceDisplay: %u frames in %.1f s (%.1f fps, %u skipped, %u idle)", frames,
                     elapsed, fps, skipped, idle);
@@ -396,7 +475,22 @@ static void display_log_fps(void)
             g_time_trace_vcount = 0;
         }
 
-        fps_overlay_add_sample(fps);
+        if (overlay_enabled) {
+            uint64_t cpu_us = process_cpu_us();
+            double cpu_pct =
+                elapsed > 0.0 ? (double)(cpu_us - last_cpu_us) * 100.0 / (elapsed * 1e6) : 0.0;
+
+            last_cpu_us = cpu_us;
+            memset(&g_pending_overlay, 0, sizeof(g_pending_overlay));
+            g_pending_overlay.fps = fps;
+            g_pending_overlay.cpu_pct = cpu_pct;
+            g_pending_overlay.rss_mb = process_rss_mb();
+            g_pending_overlay.skipped = skipped;
+            g_pending_overlay.idle = idle;
+            SceGxm_get_stats(&g_sample_gxm_base);
+            g_overlay_sample_pending = true;
+            frame_profile_begin_sample(now);
+        }
 
         if (metrics_path) {
             FILE *file = fopen(metrics_path, "a");
@@ -416,7 +510,7 @@ static void display_log_fps(void)
 EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayFrameBuf *pParam,
        SceDisplaySetBufSync sync)
 {
-    uint64_t present_started = frame_profile_enabled() ? frame_profile_now_ns() : 0;
+    uint64_t present_started = frame_profile_active() ? frame_profile_now_ns() : 0;
     bool frame_skipped;
 
     /* A frame that is being captured has to be a real one. */
@@ -462,6 +556,9 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
                     g_present_texture = present_texture;
                     g_present_valid = true;
                     g_present_age = 0;
+                    g_last_present_w = present_width;
+                    g_last_present_h = present_height;
+                    g_last_present_direct = true;
                 } else {
                     g_present_valid = false;
                 }
@@ -482,9 +579,13 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
                                (int)pParam->pitch);
             dump_framebuffer(pParam);
 
-            if (video && pParam->base && pParam->width && pParam->height)
+            if (video && pParam->base && pParam->width && pParam->height) {
                 host_video_present(video, pParam->base, (int)pParam->width, (int)pParam->height,
                                    (int)pParam->pitch);
+                g_last_present_w = (int)pParam->width;
+                g_last_present_h = (int)pParam->height;
+                g_last_present_direct = false;
+            }
         } else if (dump_requested()) {
             dump_present_texture(present_width, present_height);
         }
@@ -517,6 +618,14 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
         uint64_t now = frame_profile_now_ns();
 
         frame_profile_present(now - present_started, now);
+        if (g_overlay_sample_pending) {
+            FrameProfileSample fp_sample;
+
+            if (frame_profile_take_sample(&fp_sample)) {
+                finalize_overlay_sample(&fp_sample);
+                g_overlay_sample_pending = false;
+            }
+        }
     }
 
     frame_skip_frame_end(frame_skipped);
@@ -549,7 +658,7 @@ static void vblank_wait(unsigned int periods)
     if (!periods)
         return;
 
-    started = frame_profile_enabled() ? frame_profile_now_ns() : 0;
+    started = frame_profile_active() ? frame_profile_now_ns() : 0;
     now = host_monotonic_ns();
 
     /* First boundary strictly after now, then `periods` boundaries in all. */

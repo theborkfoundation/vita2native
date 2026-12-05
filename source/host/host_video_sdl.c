@@ -37,6 +37,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "host_raw_guide.h"
+
 #include <psp2/ctrl.h>
 
 /* Vita front touch panel. */
@@ -46,6 +48,7 @@
 
 /* Built-in pad plus whatever is plugged in: a handheld can have both at once. */
 #define MAX_SDL_PADS 4
+#define GUIDE_QUIT_HOLD_NS 1500000000ull /* 1.5 s */
 
 struct HostVideo {
 
@@ -76,6 +79,7 @@ struct HostVideo {
         SDL_GameController *controller;
         SDL_Joystick *joystick;
         int device_index;
+        int guide_fd;
     } pads[MAX_SDL_PADS];
     int pad_count;
     bool controller_ready;
@@ -88,6 +92,8 @@ struct HostVideo {
     uint16_t rumble_low;
     uint16_t rumble_high;
     bool window_closed;
+    bool guide_quit;
+    uint64_t guide_pressed_at_ns;
 
     /* Set once EGL has a window surface for it (see video_ensure_egl). */
     bool egl_attached;
@@ -119,6 +125,8 @@ static uint64_t video_now_ns(void)
 static void video_close_devices(HostVideo *video)
 {
     for (int i = 0; i < video->pad_count; i++) {
+        if (video->pads[i].guide_fd >= 0)
+            close(video->pads[i].guide_fd);
         if (video->pads[i].joystick && SDL_JoystickClose)
             SDL_JoystickClose(video->pads[i].joystick);
         if (video->pads[i].controller && SDL_GameControllerClose)
@@ -296,6 +304,8 @@ static bool video_pad_open(const HostVideo *video, int device_index)
 
 static void video_close_pad(HostVideo *video, int slot)
 {
+    if (video->pads[slot].guide_fd >= 0)
+        close(video->pads[slot].guide_fd);
 
     if (video->pads[slot].joystick && SDL_JoystickClose)
         SDL_JoystickClose(video->pads[slot].joystick);
@@ -376,6 +386,7 @@ static void video_scan_pads(HostVideo *video)
         video->pads[video->pad_count].controller = controller;
         video->pads[video->pad_count].joystick = joystick;
         video->pads[video->pad_count].device_index = i;
+        video->pads[video->pad_count].guide_fd = joystick ? host_raw_guide_open(joystick) : -1;
         video->pad_count++;
     }
 }
@@ -660,6 +671,7 @@ static void video_sample_input(HostVideo *video)
        being used: the built-in pad sits centred while an attached one plays. */
     {
         int best_score = -1;
+        bool guide_down = false;
 
         for (int p = 0; p < video->pad_count; p++) {
             uint8_t plx = 128, ply = 128, prx = 128, pry = 128;
@@ -667,9 +679,13 @@ static void video_sample_input(HostVideo *video)
             int score;
 
             if (video->pads[p].controller && SDL_GameControllerGetButton) {
-                for (int button = 0; button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT; button++)
-                    if (SDL_GameControllerGetButton(video->pads[p].controller, button))
+                for (int button = 0; button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT; button++) {
+                    if (SDL_GameControllerGetButton(video->pads[p].controller, button)) {
+                        if (button == SDL_CONTROLLER_BUTTON_GUIDE)
+                            guide_down = true;
                         pad_buttons |= controller_button_mask(video, button);
+                    }
+                }
                 if (SDL_GameControllerGetAxis) {
                     if (SDL_GameControllerGetAxis(video->pads[p].controller,
                                                       SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000)
@@ -689,6 +705,8 @@ static void video_sample_input(HostVideo *video)
                 }
             } else if (video->pads[p].joystick && SDL_JoystickGetButton &&
                        SDL_JoystickGetAxis) {
+                if (host_raw_guide_down(video->pads[p].guide_fd))
+                    guide_down = true;
                 for (int button = 0; button <= 13; button++)
                     if (SDL_JoystickGetButton(video->pads[p].joystick, button))
                         pad_buttons |= raw_button_mask(video, button);
@@ -715,6 +733,19 @@ static void video_sample_input(HostVideo *video)
                 rx = prx;
                 ry = pry;
             }
+        }
+
+        if (guide_down) {
+            uint64_t now = video_now_ns();
+
+            if (!video->guide_pressed_at_ns) {
+                video->guide_pressed_at_ns = now;
+            } else if (now - video->guide_pressed_at_ns >= GUIDE_QUIT_HOLD_NS) {
+                video->guide_quit = true;
+                video->window_closed = true;
+            }
+        } else {
+            video->guide_pressed_at_ns = 0;
         }
     }
 
@@ -839,7 +870,8 @@ static void *video_thread(void *arg)
         }
 
         if (video->window_closed) {
-            fprintf(stderr, "vita2native: window closed, exiting\n");
+            fprintf(stderr, "vita2native: %s, exiting\n",
+                    video->guide_quit ? "Guide button held" : "window closed");
             fflush(stderr);
             _exit(0);
         }
@@ -883,6 +915,9 @@ HostVideo *host_video_open(void)
      * the hint has to be set before any texture or renderer exists.
      */
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    /* Handheld consoles / headless Wayland compositors may not grant keyboard
+       focus to the fullscreen surface; keep controller input flowing anyway. */
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 
 
     video = calloc(1, sizeof(*video));
