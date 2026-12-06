@@ -279,10 +279,62 @@ ssh opiz3 'cd ~/vita2native && ~/.local/bin/sway-vnc-kiosk run \
 
 ### R36S
 
-Rockchip RK3326 with Mali-G31 through the vendor blob, 640x480 DSI panel,
-`ssh r36s`. Runs **sway**, so it is the first GPU-composited Wayland target and
-the intended test bed for KMS/DRM presentation (`ISSUES.md` I-10). Deploy the
-binary as described under *Staging the binary*.
+Rockchip RK3326 (4x Cortex-A35) with Mali-G31 through the vendor blob, 640x480
+DSI panel, 1 GB RAM, `ssh r36s`. It now runs **dArkOSen**, an ArkOS fork on
+Debian 13 (trixie): aarch64 userland, glibc 2.41, SDL 2.32.4, kernel 4.4.189,
+with armhf multiarch installed, so the ARM32 artifact still runs natively. That
+is the same glibc and SDL version as the armhf sysroot, so `build/release` is
+the binary to copy.
+
+There is **no compositor**: EmulationStation owns the panel through KMS/DRM and
+holds DRM master, so stop it before running a title and start it afterwards.
+The KMS presenter cannot adopt a CRTC that another DRM master is scanning out
+(`KMS: no configured output to adopt`, then `EGL window attach failed` on every
+present) and the guest renders to nothing while the fps counter stays healthy.
+
+```sh
+ssh r36s 'sudo systemctl stop emulationstation'
+ssh r36s 'cd ~/vita2native && ./vita2native games/<TITLEID>/eboot.bin'
+ssh r36s 'sudo systemctl start emulationstation'
+```
+
+SDL picks `kmsdrm` itself; `SDL_VIDEODRIVER` is not needed. A Shakedown: Hawaii
+(PCSE01125) run reports `GPU: GLES 3.2 ... (Mali-G31, EGL 1.4)` and holds 30 fps
+at 640x480.
+
+- **The vendor blob is GBM-only.** It exposes `EGL_KHR_platform_gbm` and no
+  surfaceless platform, so `eglGetDisplay(EGL_DEFAULT_DISPLAY)` returns
+  `EGL_NO_DISPLAY` and EGL only initialises on a real `gbm_device`
+  (`eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR, gbm, NULL)`). That is what
+  SDL's KMSDRM window reports, so presentation works; a probe written without
+  one fails with the misleading `0x3000` (`EGL_SUCCESS`).
+- `/dev/mali0` is the vendor kernel driver, built in (no `mali` module), so
+  nothing appears in `lsmod`. Panfrost is not in use on this bed. Mesa 25.0.7
+  is installed but `libEGL.so.1` and `libGLESv2.so.2` are symlinks to
+  `libmali-bifrost-g31-rxp0-gbm.so`, for both armhf and aarch64.
+- **This is now the direct KMS/DRM bed**, not a Wayland one: no sway, no
+  wayvnc, no X11, and `apt` lists are empty until `apt update`. The panel is
+  scanned out directly, which is what the KMS presenter is for.
+- `/dev/uinput` is `0600 root:root` until EmulationStation's launcher runs
+  `chmod 666` on it, so `tests/uinput_pad` needs `sudo`.
+- The image identifies itself as `RG351MP rotated` in `~/.config/.DEVICE` and
+  ships matching `~/device_info_*` files. The hardware under it is R36S-V21
+  (`/proc/cpuinfo`); do not trust the profile name for the panel or the board.
+- Root is an 11 GB btrfs volume with ~3.6 GB free; `/roms` is a separate 48 GB
+  exFAT partition. `/roms/ports` is the EmulationStation ports directory.
+- Deploy as described under *Staging the binary*; the layout there
+  (`~/vita2native/games/<ID>/`) is what this bed uses. `launcher.toml` is
+  optional and the defaults (`games`, `vita2native`, `storage`) match it.
+- `v2n-utils` in `build/utils-arm64-cross` runs here and can download titles
+  straight onto the bed (`/tmp/v2n-utils search shakedown` works).
+
+Two host defects blocked this bed and are fixed here. `main()` forced
+`g_headless` whenever `DISPLAY` and `WAYLAND_DISPLAY` were unset, which is
+exactly KMS/DRM, so the GL layer asked EGL for a surfaceless display and the
+vendor blob has none; a readable `/dev/dri/card0` now counts as a display.
+And `video_try_gl_window()` compared SDL's driver name with lowercase
+`"kmsdrm"`, but SDL reports `"KMSDRM"`, so the window was never handed to EGL
+(`strcasecmp` now). Either bug alone leaves the guest rendering offscreen.
 
 ## Rendering traps
 
