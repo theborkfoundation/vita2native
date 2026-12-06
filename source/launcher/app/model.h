@@ -133,6 +133,10 @@ class Model
     int download_scroll = 0;
     DownloadFocus download_focus = DownloadFocus::List;
     std::string download_query;
+    bool search_keyboard_open = false;
+    int osk_row = 1;
+    int osk_col = 0;
+    uint32_t keyboard_at = 0;
     bool catalog_loading = false;
     bool catalog_loaded = false;
     std::string catalog_error;
@@ -185,6 +189,10 @@ class Model
     void set_setting(std::optional<bool> value);
     void delete_current_game(uint32_t now);
     void toggle_web_server(uint32_t now);
+    void open_search_keyboard(uint32_t now);
+    void close_search_keyboard();
+    void handle_search_keyboard(Key key, uint32_t now);
+    void activate_osk_key();
     void begin_install();
     void poll_downloads();
     bool is_game_installed(const std::string &title_id) const;

@@ -116,6 +116,12 @@ void rebuild_guides_for(const Model &model)
         set_letter_space(text, 1);
     };
 
+    if (model.search_keyboard_open) {
+        add_guide({ "←", "→", "↑", "↓" }, "MOVE");
+        add_guide({ "A" }, "TYPE");
+        add_guide({ "B" }, "CLOSE");
+        return;
+    }
     if (model.modal == Modal::Downloading) {
         if (model.download_done || model.download_failed || model.download_cancelled)
             add_guide({ "A" }, "CLOSE");
@@ -162,10 +168,7 @@ void rebuild_guides_for(const Model &model)
             add_guide({ "A" }, "INSTALL");
             add_guide({ "X" }, "REFRESH");
         } else if (model.download_focus == DownloadFocus::Search) {
-            if (model.download_query.empty())
-                add_guide({}, "TYPE TO SEARCH");
-            else
-                add_guide({ "A" }, "CLEAR");
+            add_guide({ "A" }, "KEYBOARD");
         } else if (model.download_focus == DownloadFocus::Region) {
             add_guide({ "A" }, "CHANGE");
         } else {
@@ -200,6 +203,7 @@ void hide_all_modals()
     set_visible(g_ui.about.backdrop, false);
     set_visible(g_ui.download_modal.backdrop, false);
     set_visible(g_ui.settings_modal.backdrop, false);
+    set_visible(g_ui.keyboard.backdrop, false);
 }
 
 void flush_cb(lv_display_t *disp, const lv_area_t *, uint8_t *)
@@ -233,6 +237,7 @@ void build_ui_tree()
     build_about(g_ui.about, g_ui.root);
     build_download_modal(g_ui.download_modal, g_ui.root);
     build_settings_modal(g_ui.settings_modal, g_ui.root);
+    build_search_keyboard(g_ui.keyboard, g_ui.root);
     build_toast(g_ui.toast, g_ui.root);
 
     set_visible(g_ui.home.layer, false);
@@ -243,6 +248,7 @@ void build_ui_tree()
     set_visible(g_ui.about.backdrop, false);
     set_visible(g_ui.download_modal.backdrop, false);
     set_visible(g_ui.settings_modal.backdrop, false);
+    set_visible(g_ui.keyboard.backdrop, false);
     set_visible(g_ui.toast.root, false);
 }
 } // namespace
@@ -309,6 +315,7 @@ void sync_footer(const Model &model, uint32_t)
                       (model.games.empty() ? "0" : "1") + ":" +
                       std::to_string(static_cast<int>(model.download_focus)) + ":" +
                       (model.download_query.empty() ? "0" : "1") + ":" +
+                      (model.search_keyboard_open ? "1" : "0") + ":" +
                       (model.modal == Modal::Downloading
                            ? ((model.download_done || model.download_failed ||
                                model.download_cancelled)

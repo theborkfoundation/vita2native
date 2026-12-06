@@ -152,6 +152,21 @@ struct DownloadModalWidgets {
     lv_obj_t *hint = nullptr;
 };
 
+struct OskKey {
+    lv_obj_t *box = nullptr;
+    lv_obj_t *label = nullptr;
+};
+
+struct SearchKeyboardWidgets {
+    lv_obj_t *backdrop = nullptr;
+    lv_obj_t *card = nullptr;
+    lv_obj_t *eyebrow = nullptr;
+    lv_obj_t *preview_box = nullptr;
+    lv_obj_t *preview = nullptr;
+    std::array<std::array<OskKey, 10>, 4> chars;
+    std::array<OskKey, 4> actions;
+};
+
 struct SettingRowWidgets {
     lv_obj_t *root = nullptr;
     lv_obj_t *title = nullptr;
@@ -192,6 +207,7 @@ struct Ui {
     AboutWidgets about;
     DownloadModalWidgets download_modal;
     SettingsModalWidgets settings_modal;
+    SearchKeyboardWidgets keyboard;
     ToastWidgets toast;
 
     Screen last_screen = static_cast<Screen>(-1);
@@ -216,6 +232,7 @@ void build_menu(GameMenuWidgets &widgets, lv_obj_t *parent);
 void build_about(AboutWidgets &widgets, lv_obj_t *parent);
 void build_download_modal(DownloadModalWidgets &widgets, lv_obj_t *parent);
 void build_settings_modal(SettingsModalWidgets &widgets, lv_obj_t *parent);
+void build_search_keyboard(SearchKeyboardWidgets &widgets, lv_obj_t *parent);
 void sync_footer(const Model &model, uint32_t now);
 void rebuild_guides(const Model &model);
 void sync_home(const Model &model, uint32_t now);

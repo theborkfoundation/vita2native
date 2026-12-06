@@ -96,16 +96,18 @@ loader as environment flags. Deleting a game removes its directory and
 | Accept | Enter, Space | A |
 | Back | Escape, Backspace | B |
 | Game menu | X, Tab | X / Y |
-| Search text | type on the keyboard | — |
+| Search text | type on the keyboard | A opens the on-screen keyboard |
 
 B returns to home from Download and Options; on home it opens the quit
 confirmation. While a download is active, B cancels it (or lets an in-progress
 extraction finish). L2 and R2 are unused.
 
 On Download, Up from the first list row moves focus to Sync; Up again moves to
-Region, then Search. Down reverses the order and ends on the list. A clears the
-search query, changes the region, refreshes the catalog or installs, depending
-on focus.
+Region, then Search. Down reverses the order and ends on the list. A on Search
+opens the on-screen keyboard; arrows or the d-pad move, A types the selected
+key, and the DEL/CLEAR/DONE action keys are in the bottom row. B or DONE closes
+it. Physical typing still updates the query directly. A changes the region,
+refreshes the catalog or installs when another control has focus.
 
 Only SDL game controllers are accepted. A raw joystick without an SDL mapping
 is ignored, so unusual pads need a game-controller mapping string.

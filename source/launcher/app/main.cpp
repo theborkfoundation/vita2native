@@ -406,6 +406,7 @@ int run_screenshots(const Options &options)
         model.download_game = catalog_index;
         model.download_progress = 0.46f;
         model.download_done = false;
+        model.download_status = "Downloading 432.5 MB / 968.8 MB (46%)";
         model.catalog[catalog_index].state = launcher::next::CatalogItem::State::Installing;
         model.catalog[catalog_index].progress = 0.46f;
         model.modal = Modal::Downloading;
@@ -464,6 +465,20 @@ int run_screenshots(const Options &options)
         model.download_index = 0;
         model.download_focus = launcher::next::DownloadFocus::Search;
         render_case(model, "11-download-search", false, options.output);
+    }
+    {
+        Model model = make_model(config, true, SDL_GetTicks());
+        model.splash = false;
+        model.screen = Screen::Download;
+        model.download_query = "gravity";
+        model.rebuild_filter();
+        model.download_index = 0;
+        model.download_focus = launcher::next::DownloadFocus::Search;
+        model.search_keyboard_open = true;
+        model.osk_row = 1;
+        model.osk_col = 0;
+        model.keyboard_at = SDL_GetTicks() - 1000;
+        render_case(model, "16-search-keyboard", false, options.output);
     }
     {
         Model model = make_model(config, true, SDL_GetTicks());

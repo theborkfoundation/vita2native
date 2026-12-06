@@ -39,6 +39,29 @@ std::string game_name(const Model &model)
     return "this game";
 }
 
+std::string strip_percent(std::string text)
+{
+    if (text.size() < 4)
+        return text;
+    const size_t close = text.rfind(')');
+    if (close == std::string::npos || close + 1 != text.size())
+        return text;
+    const size_t open = text.rfind(" (", close);
+    if (open == std::string::npos || close <= open + 2)
+        return text;
+    size_t end = close;
+    if (text[end - 1] == '%')
+        --end;
+    if (end <= open + 2)
+        return text;
+    for (size_t i = open + 2; i < end; ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(text[i])))
+            return text;
+    }
+    text.erase(open);
+    return text;
+}
+
 void sync_confirm(const Model &model, float progress)
 {
     ConfirmWidgets &c = ui().confirm;
@@ -157,14 +180,17 @@ void sync_download_modal(const Model &model, float progress)
                                                                   : "DOWNLOADING")));
     set_text(d.title, item.name);
     set_text(d.meta, item.title_id + " · " + item.region + " · " + item.size);
-    set_text(d.status,
-             failed ? (model.download_error.empty() ? "The download failed." : model.download_error)
-                    : (cancelled
-                           ? "Download cancelled."
-                           : (model.download_done
-                                  ? "Ready to play."
-                                  : (model.download_status.empty() ? "Downloading..."
-                                                                   : model.download_status))));
+    std::string status;
+    if (failed)
+        status = model.download_error.empty() ? "The download failed." : model.download_error;
+    else if (cancelled)
+        status = "Download cancelled.";
+    else if (model.download_done)
+        status = "Ready to play.";
+    else
+        status = strip_percent(model.download_status.empty() ? "Downloading..."
+                                                             : model.download_status);
+    set_text(d.status, status);
     set_text(d.hint,
              finished ? "A CLOSE" : (model.download_cancelling ? "PLEASE WAIT" : "B CANCEL"));
 
@@ -228,6 +254,48 @@ void sync_settings_modal(const Model &model, float progress)
     lv_obj_set_style_bg_opa(s.backdrop, backdrop_opa, 0);
     set_opa_if_changed(s.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
     set_pos_if_changed(s.card, S(80), S(60 + 8.0f * (1.0f - progress)));
+}
+
+void sync_search_keyboard(const Model &model, uint32_t now)
+{
+    SearchKeyboardWidgets &k = ui().keyboard;
+    set_visible(k.backdrop, true);
+
+    if (model.download_query.empty()) {
+        set_text(k.preview, "Search titles...");
+        lv_obj_set_style_text_color(k.preview, C(color_text_mute), 0);
+    } else {
+        set_text(k.preview, model.download_query + "_");
+        lv_obj_set_style_text_color(k.preview, C(color_text), 0);
+    }
+
+    auto style_key = [](OskKey &key, bool focused) {
+        if (focused) {
+            set_bg(key.box, color_accent, 255);
+            set_border(key.box, color_text, 255, S_border(1));
+            lv_obj_set_style_text_color(key.label, C(color_bg), 0);
+        } else {
+            set_bg(key.box, color_surface, 255);
+            set_border(key.box, color_border, 255, S_border(1));
+            lv_obj_set_style_text_color(key.label, C(color_text), 0);
+        }
+    };
+
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 10; ++col)
+            style_key(k.chars[static_cast<size_t>(row)][static_cast<size_t>(col)],
+                      model.osk_row == row && model.osk_col == col);
+    }
+    for (int col = 0; col < 4; ++col)
+        style_key(k.actions[static_cast<size_t>(col)],
+                  model.osk_row == 4 && model.osk_col == col);
+
+    const float progress =
+        std::clamp(static_cast<float>(now - model.keyboard_at) / 160.0f, 0.0f, 1.0f);
+    const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
+    lv_obj_set_style_bg_opa(k.backdrop, backdrop_opa, 0);
+    set_opa_if_changed(k.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
+    set_pos_if_changed(k.card, S(16), S(80 + 8.0f * (1.0f - progress)));
 }
 } // namespace
 
@@ -339,9 +407,49 @@ void build_download_modal(DownloadModalWidgets &d, lv_obj_t *parent)
     lv_obj_add_flag(d.backdrop, LV_OBJ_FLAG_HIDDEN);
 }
 
-void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
+void build_search_keyboard(SearchKeyboardWidgets &k, lv_obj_t *parent)
 {
-    s.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
+    k.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
+    k.card = box(k.backdrop, 16, 80, 608, 340, color_surface_2, 255, 8, 1,
+                 color_border_strong);
+
+    k.eyebrow = label(k.card, 20, 16, "SEARCH TITLES", fonts.mono_10, color_text_mute);
+    set_letter_space(k.eyebrow, 2);
+    k.preview_box = box(k.card, 20, 38, 568, 44, color_surface, 255, 6, 1, color_border);
+    k.preview = label(k.preview_box, 14, 13, "Search titles...", fonts.body_16, color_text_mute,
+                      540);
+
+    static constexpr const char *kRowLabels[4] = {
+        "1234567890",
+        "QWERTYUIOP",
+        "ASDFGHJKL-",
+        "ZXCVBNM.:_",
+    };
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 10; ++col) {
+            OskKey &key = k.chars[static_cast<size_t>(row)][static_cast<size_t>(col)];
+            const char text[2] = { kRowLabels[row][col], '\0' };
+            key.box = box(k.card, 22.0f + col * 57.0f, 96.0f + row * 46.0f, 51, 40,
+                          color_surface, 255, 4, 1, color_border);
+            key.label = centered_label(key.box, text, fonts.medium_16, color_text);
+        }
+    }
+
+    static constexpr const char *kActionLabels[4] = { "SPACE", "DEL", "CLEAR", "DONE" };
+    static constexpr float kActionX[4] = { 34.0f, 238.0f, 342.0f, 462.0f };
+    static constexpr float kActionW[4] = { 196.0f, 96.0f, 112.0f, 112.0f };
+    for (int col = 0; col < 4; ++col) {
+        OskKey &key = k.actions[static_cast<size_t>(col)];
+        key.box = box(k.card, kActionX[col], 288, kActionW[col], 42, color_surface, 255, 4, 1,
+                      color_border);
+        key.label = centered_label(key.box, kActionLabels[col], fonts.medium_14, color_text);
+    }
+
+    lv_obj_add_flag(k.backdrop, LV_OBJ_FLAG_HIDDEN);
+}
+
+void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
+{    s.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
     s.card = box(s.backdrop, 80, 60, 480, 360, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
@@ -395,9 +503,13 @@ void sync_modals(const Model &model, uint32_t now)
     set_visible(ui().about.backdrop, model.modal == Modal::About);
     set_visible(ui().download_modal.backdrop, model.modal == Modal::Downloading);
     set_visible(ui().settings_modal.backdrop, model.modal == Modal::Settings);
+    set_visible(ui().keyboard.backdrop, model.search_keyboard_open && model.modal == Modal::None);
 
-    if (model.modal == Modal::None)
+    if (model.modal == Modal::None) {
+        if (model.search_keyboard_open)
+            sync_search_keyboard(model, now);
         return;
+    }
 
     const float progress =
         std::clamp(static_cast<float>(now - model.modal_at) / 160.0f, 0.0f, 1.0f);
@@ -417,7 +529,7 @@ void sync_modals(const Model &model, uint32_t now)
 void sync_toast(const Model &model, uint32_t now)
 {
     ToastWidgets &t = ui().toast;
-    if (model.toast.empty() || model.modal != Modal::None) {
+    if (model.toast.empty() || model.modal != Modal::None || model.search_keyboard_open) {
         set_visible(t.root, false);
         ui().last_toast.clear();
         return;

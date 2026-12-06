@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -123,6 +124,7 @@ void Model::load_demo()
     download_index = 0;
     download_scroll = 0;
     download_focus = DownloadFocus::List;
+    search_keyboard_open = false;
     download_game = -1;
     download_progress = 0.0f;
     download_done = false;
@@ -357,6 +359,100 @@ void Model::text_backspace()
     download_scroll = 0;
     rebuild_filter();
     touch();
+}
+
+void Model::open_search_keyboard(uint32_t now)
+{
+    if (screen != Screen::Download || download_focus != DownloadFocus::Search ||
+        modal != Modal::None)
+        return;
+    search_keyboard_open = true;
+    osk_row = 1;
+    osk_col = 0;
+    keyboard_at = now;
+    touch();
+}
+
+void Model::close_search_keyboard()
+{
+    if (!search_keyboard_open)
+        return;
+    search_keyboard_open = false;
+    touch();
+}
+
+void Model::activate_osk_key()
+{
+    static constexpr const char *kRows[4] = {
+        "1234567890",
+        "qwertyuiop",
+        "asdfghjkl-",
+        "zxcvbnm.:_",
+    };
+    if (osk_row < 4) {
+        const int length = static_cast<int>(std::strlen(kRows[osk_row]));
+        const char text[2] = { kRows[osk_row][std::clamp(osk_col, 0, length - 1)], '\0' };
+        text_input(text);
+        return;
+    }
+
+    if (osk_col == 0) {
+        text_input(" ");
+    } else if (osk_col == 1) {
+        text_backspace();
+    } else if (osk_col == 2) {
+        if (!download_query.empty()) {
+            download_query.clear();
+            download_index = 0;
+            download_scroll = 0;
+            rebuild_filter();
+            touch();
+        }
+    } else {
+        close_search_keyboard();
+    }
+}
+
+void Model::handle_search_keyboard(Key key, uint32_t)
+{
+    const int row_length = osk_row == 4 ? 4 : 10;
+    if (key == Key::Back) {
+        close_search_keyboard();
+        return;
+    }
+    if (key == Key::Left) {
+        osk_col = (osk_col + row_length - 1) % row_length;
+        touch();
+    } else if (key == Key::Right) {
+        osk_col = (osk_col + 1) % row_length;
+        touch();
+    } else if (key == Key::Up) {
+        if (osk_row == 4) {
+            static constexpr int kMapUp[4] = { 1, 4, 7, 9 };
+            osk_col = kMapUp[std::clamp(osk_col, 0, 3)];
+            osk_row = 3;
+        } else if (osk_row > 0) {
+            --osk_row;
+        }
+        touch();
+    } else if (key == Key::Down) {
+        if (osk_row < 3) {
+            ++osk_row;
+        } else if (osk_row == 3) {
+            if (osk_col <= 3)
+                osk_col = 0;
+            else if (osk_col <= 5)
+                osk_col = 1;
+            else if (osk_col <= 7)
+                osk_col = 2;
+            else
+                osk_col = 3;
+            osk_row = 4;
+        }
+        touch();
+    } else if (key == Key::Accept) {
+        activate_osk_key();
+    }
 }
 
 void Model::move_home(int step)
@@ -621,6 +717,8 @@ bool Model::busy(uint32_t now) const
         return true;
     if (modal != Modal::None && now - modal_at < kModalDuration)
         return true;
+    if (search_keyboard_open && now - keyboard_at < kModalDuration)
+        return true;
     return false;
 }
 
@@ -632,6 +730,11 @@ void Model::handle(Key key, uint32_t now)
             entered_at = now;
             touch();
         }
+        return;
+    }
+
+    if (search_keyboard_open) {
+        handle_search_keyboard(key, now);
         return;
     }
 
@@ -819,12 +922,8 @@ void Model::handle(Key key, uint32_t now)
             if (key == Key::Down) {
                 download_focus = DownloadFocus::Region;
                 touch();
-            } else if (key == Key::Accept && !download_query.empty()) {
-                download_query.clear();
-                download_index = 0;
-                download_scroll = 0;
-                rebuild_filter();
-                touch();
+            } else if (key == Key::Accept) {
+                open_search_keyboard(now);
             } else if (key == Key::Back) {
                 screen = Screen::Home;
                 entered_at = now;
