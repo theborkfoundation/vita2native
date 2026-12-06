@@ -1191,8 +1191,10 @@ int main(int argc, char *argv[])
     /* Offscreen unless a display server is there to present to. SDL decides
        which video driver to use; this only avoids initialising video at all on
        a machine with no display, where the guest still renders and BMP capture
-       still works. */
-    if (!g_headless && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY"))
+       still works. A DRM card is a display with no server in front of it
+       (KMSDRM), so it counts. */
+    if (!g_headless && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY") &&
+        access("/dev/dri/card0", R_OK | W_OK) != 0)
         g_headless = true;
 
     create_storage_paths();

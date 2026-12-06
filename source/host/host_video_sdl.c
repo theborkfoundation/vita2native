@@ -222,8 +222,10 @@ static bool video_try_gl_window(HostVideo *video)
         return false;
 
     driver = SDL_GetCurrentVideoDriver ? SDL_GetCurrentVideoDriver() : "";
-    if (!driver || (strcmp(driver, "x11") != 0 && strcmp(driver, "wayland") != 0 &&
-                    strcmp(driver, "kmsdrm") != 0))
+    /* SDL spells these "x11", "wayland" and "KMSDRM"; compare without case. */
+    if (!driver || (SDL_strcasecmp(driver, "x11") != 0 &&
+                    SDL_strcasecmp(driver, "wayland") != 0 &&
+                    SDL_strcasecmp(driver, "kmsdrm") != 0))
         return false;
 
     video_capture_window_id(video);
