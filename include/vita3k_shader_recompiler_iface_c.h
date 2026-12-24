@@ -53,6 +53,22 @@ bool convert_gxp_to_spirv_c_hinted(uint32_t **spirv, uint32_t *num_instr,
                                    bool maskupdate, bool force_shader_debug,
                                    bool (*dumper)(const char *ext, const char *dump));
 
+/*
+ * Like convert_gxp_to_spirv_c_hinted, but when the fragment program's output
+ * blending is the standard source-alpha blend, emits a shader without
+ * framebuffer fetch and reports that hardware GL blending must be enabled.
+ */
+bool convert_gxp_to_spirv_c_blend(uint32_t **spirv, uint32_t *num_instr,
+                                  const SceGxmProgram *program, const char *shader_name,
+                                  bool support_shader_interlock, bool support_texture_barrier,
+                                  bool direct_fragcolor, bool spirv_shader,
+                                  const SceGxmVertexAttribute *hint_attributes,
+                                  uint32_t num_hint_attributes, const uint32_t *fragment_formats,
+                                  const uint32_t *vertex_formats, uint32_t color_format,
+                                  bool maskupdate, bool force_shader_debug,
+                                  bool (*dumper)(const char *ext, const char *dump),
+                                  bool *fast_blend_out);
+
 bool convert_gxp_to_glsl_c_hinted(char **glsl, const SceGxmProgram *program, const char *shader_name,
                                   bool support_shader_interlock, bool support_texture_barrier,
                                   bool direct_fragcolor, bool spirv_shader,

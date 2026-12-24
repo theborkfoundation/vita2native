@@ -334,6 +334,45 @@ void rewrite_arm_framebuffer_fetch(std::string &glsl)
 
 } // namespace
 
+/*
+ * Front/back fragment-program disables are handled by face culling in the GL
+ * layer, so the unconditional per-fragment discard hook the recompiler adds
+ * is dead weight (and its discard branches cost real time on tile GPUs).
+ */
+static void strip_frag_init(std::string &glsl)
+{
+    size_t start = glsl.find("void frag_init()");
+
+    if (start != std::string::npos) {
+        size_t open = glsl.find('{', start);
+
+        if (open != std::string::npos) {
+            int depth = 0;
+
+            for (size_t i = open; i < glsl.size(); i++) {
+                if (glsl[i] == '{') {
+                    depth++;
+                } else if (glsl[i] == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        size_t end = i + 1;
+
+                        if (end < glsl.size() && glsl[end] == '\n')
+                            end++;
+                        glsl.erase(start, end - start);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    static const char call[] = "    frag_init();\n";
+    size_t pos = 0;
+
+    while ((pos = glsl.find(call, pos)) != std::string::npos)
+        glsl.erase(pos, sizeof(call) - 1);
+}
+
 extern "C" int spirv_to_glsl_es(const uint32_t *spirv, size_t num_words, bool framebuffer_fetch,
                                 bool arm_framebuffer_fetch, int vertex_draw_index_location,
                                 bool *draw_uniforms_applied, char **glsl_out)
@@ -373,6 +412,7 @@ extern "C" int spirv_to_glsl_es(const uint32_t *spirv, size_t num_words, bool fr
             rewrite_arm_framebuffer_fetch(glsl);
         if (draw_uniforms_applied)
             *draw_uniforms_applied = apply_draw_uniforms(glsl, vertex_draw_index_location);
+        strip_frag_init(glsl);
 
         char *copy = static_cast<char *>(malloc(glsl.size() + 1));
         if (!copy)

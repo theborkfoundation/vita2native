@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <shader/fast_blend.h>
 #include <shader/gxp_parser.h>
 #include <shader/spirv_recompiler.h>
 #include <shader/usse_program_analyzer.h>
@@ -113,7 +114,8 @@ convert_gxp_internal(const SceGxmProgram *program, const char *shader_name,
                      const SceGxmVertexAttribute *hint_attributes, uint32_t num_hint_attributes,
                      const uint32_t *fragment_formats, const uint32_t *vertex_formats,
                      uint32_t color_format, bool maskupdate, bool force_shader_debug,
-                     bool (*dumper)(const char *ext, const char *dump), shader::Target target)
+                     bool (*dumper)(const char *ext, const char *dump), shader::Target target,
+                     bool try_fast_blend, bool *fast_blend_out)
 {
     shader::GeneratedShader shader;
     shader::Hints hints;
@@ -155,8 +157,28 @@ convert_gxp_internal(const SceGxmProgram *program, const char *shader_name,
             return true;
         };
 
-    return shader::convert_gxp(*program, std::string(shader_name), features, target, hints,
-                               maskupdate, force_shader_debug, dumper_f);
+    if (fast_blend_out)
+        *fast_blend_out = false;
+
+    auto convert_once = [&]() {
+        return shader::convert_gxp(*program, std::string(shader_name), features, target, hints,
+                                   maskupdate, force_shader_debug, dumper_f);
+    };
+
+    if (try_fast_blend && program && program->is_fragment()) {
+        shader::usse::fast_blend_begin(true);
+        shader = convert_once();
+        if (shader::usse::fast_blend_finish()) {
+            if (fast_blend_out)
+                *fast_blend_out = true;
+            return shader;
+        }
+    }
+
+    shader::usse::fast_blend_begin(false);
+    shader = convert_once();
+    shader::usse::fast_blend_finish();
+    return shader;
 }
 
 uint32_t vita3k_gxm_texture_hint_key(uint32_t format)
@@ -203,7 +225,34 @@ bool convert_gxp_to_spirv_c_hinted(uint32_t **spirv, uint32_t *num_instr,
                                   support_texture_barrier, direct_fragcolor, spirv_shader,
                                   hint_attributes, num_hint_attributes, fragment_formats,
                                   vertex_formats, color_format, maskupdate, force_shader_debug,
-                                  dumper, shader::Target::SpirVOpenGL);
+                                  dumper, shader::Target::SpirVOpenGL, false, nullptr);
+
+    *num_instr = shader.spirv.size();
+    *spirv = (uint32_t *)malloc(sizeof(uint32_t) * shader.spirv.size());
+    memcpy(*spirv, shader.spirv.data(), sizeof(uint32_t) * shader.spirv.size());
+
+    return true;
+}
+
+bool convert_gxp_to_spirv_c_blend(uint32_t **spirv, uint32_t *num_instr,
+                                  const SceGxmProgram *program, const char *shader_name,
+                                  bool support_shader_interlock, bool support_texture_barrier,
+                                  bool direct_fragcolor, bool spirv_shader,
+                                  const SceGxmVertexAttribute *hint_attributes,
+                                  uint32_t num_hint_attributes, const uint32_t *fragment_formats,
+                                  const uint32_t *vertex_formats, uint32_t color_format,
+                                  bool maskupdate, bool force_shader_debug,
+                                  bool (*dumper)(const char *ext, const char *dump),
+                                  bool *fast_blend_out)
+{
+    shader::GeneratedShader shader;
+
+    shader = convert_gxp_internal(program, shader_name, support_shader_interlock,
+                                  support_texture_barrier, direct_fragcolor, spirv_shader,
+                                  hint_attributes, num_hint_attributes, fragment_formats,
+                                  vertex_formats, color_format, maskupdate, force_shader_debug,
+                                  dumper, shader::Target::SpirVOpenGL, fast_blend_out != nullptr,
+                                  fast_blend_out);
 
     *num_instr = shader.spirv.size();
     *spirv = (uint32_t *)malloc(sizeof(uint32_t) * shader.spirv.size());
@@ -241,7 +290,7 @@ bool convert_gxp_to_glsl_c_hinted(char **glsl, const SceGxmProgram *program, con
                                   support_texture_barrier, direct_fragcolor, spirv_shader,
                                   hint_attributes, num_hint_attributes, fragment_formats,
                                   vertex_formats, color_format, maskupdate, force_shader_debug,
-                                  dumper, shader::Target::GLSLOpenGL);
+                                  dumper, shader::Target::GLSLOpenGL, false, nullptr);
 
     *glsl = (char *)malloc(shader.glsl.size() + 1);
     strcpy(*glsl, shader.glsl.c_str());

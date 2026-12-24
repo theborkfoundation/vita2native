@@ -460,6 +460,7 @@ typedef struct SceGxmFragmentProgram {
     uint32_t sampled_mask;
     bool mask_update;
     bool uses_texture_barrier;
+    bool standard_blend;
     int refcount;
 } SceGxmFragmentProgram;
 
@@ -817,6 +818,7 @@ typedef struct {
     GLenum stage;
     GLuint shader;
     bool draw_uniforms;
+    bool standard_blend;
     uint64_t last_used;
 } GxmCachedShader;
 static GxmCachedShader g_cached_shaders[GXM_MAX_CACHED_SHADERS];
@@ -994,7 +996,7 @@ static void gxm_compile_shader(GLuint shader, const char *source, const char *na
  * it is cached under <vfs root>/cache/shaders. Driver-level shader objects are
  * not portable and are never cached.
  */
-#define GXM_SHADER_CACHE_VERSION 5u
+#define GXM_SHADER_CACHE_VERSION 7u
 
 static uint32_t gxm_hash_bytes(uint32_t hash, const void *data, size_t size);
 
@@ -1306,6 +1308,7 @@ static char *gxm_patch_program_color(char *glsl, uint32_t hash)
    from the plain one in the on-disk cache. */
 #define GXM_SHADER_FETCH_HASH   0x46544348u /* "FTCH" */
 #define GXM_SHADER_BARRIER_HASH 0x42415252u /* "BARR" */
+#define GXM_SHADER_BLEND_HASH   0x424C4E44u /* "BLND" */
 
 /*
  * GXM fragment programs read the destination colour and blend in-shader; the
@@ -1445,59 +1448,105 @@ static GLuint gxm_translate_shader(const SceGxmProgram *program, GLenum stage, c
                                    const uint32_t *fragment_formats, const uint32_t *vertex_formats,
                                    uint32_t color_format, uint32_t sampled_mask,
                                    uint32_t *hash_out, int draw_index_location,
-                                   bool *draw_uniforms_out, bool *texture_barrier_out)
+                                   bool *draw_uniforms_out, bool *texture_barrier_out,
+                                   bool *standard_blend_out)
 {
     bool debug_colors = gxm_debug_program_colors();
     bool debug_texcolor = gxm_debug_texcolor();
     bool fetch = stage == GL_FRAGMENT_SHADER && gxm_framebuffer_fetch_enabled();
     bool barrier = stage == GL_FRAGMENT_SHADER && !fetch && gxm_texture_barrier_enabled();
+    bool allow_fast_blend =
+        stage == GL_FRAGMENT_SHADER && vita3k_gxm_program_uses_frag_color(program);
 
     if (draw_uniforms_out)
         *draw_uniforms_out = false;
     if (texture_barrier_out)
         *texture_barrier_out = false;
+    if (standard_blend_out)
+        *standard_blend_out = false;
 
     for (;;) {
         uint32_t hint_signature =
             gxm_hint_signature(stage == GL_VERTEX_SHADER ? vertex_formats : fragment_formats,
                                color_format, sampled_mask);
-        uint32_t cache_hash =
+        uint32_t base_hash =
             gxm_shader_cache_hash(program, stage, attributes, count, hint_signature);
+        uint32_t normal_hash = base_hash;
         char *glsl = NULL;
         bool compiled = false;
         bool draw_uniforms = false;
+        bool standard_blend = false;
+        bool fetch_shader = fetch;
+        bool attempt_fast = allow_fast_blend;
+        uint32_t fast_hash = base_hash ^ GXM_SHADER_BLEND_HASH;
+        uint32_t cache_hash;
         GLuint shader;
+        unsigned int i;
 
         if (fetch)
-            cache_hash ^= GXM_SHADER_FETCH_HASH;
+            normal_hash ^= GXM_SHADER_FETCH_HASH;
         else if (barrier)
-            cache_hash ^= GXM_SHADER_BARRIER_HASH;
-        if (draw_index_location >= 0)
-            cache_hash ^= GXM_DRAW_UNIFORM_HASH;
+            normal_hash ^= GXM_SHADER_BARRIER_HASH;
+        if (draw_index_location >= 0) {
+            normal_hash ^= GXM_DRAW_UNIFORM_HASH;
+            fast_hash ^= GXM_DRAW_UNIFORM_HASH;
+        }
+        cache_hash = attempt_fast ? fast_hash : normal_hash;
 
-        if (hash_out)
-            *hash_out = cache_hash;
-
-        for (unsigned int i = 0; i < g_cached_shader_count; i++) {
-            if (g_cached_shaders[i].hash == cache_hash && g_cached_shaders[i].stage == stage) {
+        if (attempt_fast) {
+            for (i = 0; i < g_cached_shader_count; i++) {
+                if (g_cached_shaders[i].hash == fast_hash &&
+                    g_cached_shaders[i].stage == stage) {
+                    g_cached_shaders[i].last_used = ++g_cached_shader_clock;
+                    if (draw_uniforms_out)
+                        *draw_uniforms_out = g_cached_shaders[i].draw_uniforms;
+                    if (hash_out)
+                        *hash_out = fast_hash;
+                    if (standard_blend_out)
+                        *standard_blend_out = true;
+                    return g_cached_shaders[i].shader;
+                }
+            }
+        }
+        for (i = 0; i < g_cached_shader_count; i++) {
+            if (g_cached_shaders[i].hash == normal_hash && g_cached_shaders[i].stage == stage) {
                 g_cached_shaders[i].last_used = ++g_cached_shader_clock;
                 if (draw_uniforms_out)
                     *draw_uniforms_out = g_cached_shaders[i].draw_uniforms;
                 if (texture_barrier_out)
                     *texture_barrier_out =
                         barrier && vita3k_gxm_program_uses_frag_color(program);
+                if (hash_out)
+                    *hash_out = normal_hash;
                 return g_cached_shaders[i].shader;
             }
         }
 
-        glsl = (debug_colors || debug_texcolor) ? NULL : gxm_shader_cache_read(cache_hash);
+        if (!(debug_colors || debug_texcolor)) {
+            if (attempt_fast) {
+                glsl = gxm_shader_cache_read(fast_hash);
+                if (glsl) {
+                    standard_blend = true;
+                    cache_hash = fast_hash;
+                }
+            }
+            if (!glsl) {
+                glsl = gxm_shader_cache_read(normal_hash);
+                if (glsl) {
+                    standard_blend = false;
+                    cache_hash = normal_hash;
+                }
+            }
+        }
 
         if (glsl) {
             draw_uniforms = strstr(glsl, "v2nDrawUniforms") != NULL;
             shader = gxm_create_compiled_shader(stage, name, glsl, &compiled);
             if (compiled) {
-                LOG("SceGxm: shader cache hit %08x (%s) program %p", cache_hash, name,
-                    (const void *)program);
+                if (hash_out)
+                    *hash_out = cache_hash;
+                LOG("SceGxm: shader cache hit %08x (%s) program %p%s", cache_hash, name,
+                    (const void *)program, standard_blend ? " (hardware blend)" : "");
                 free(glsl);
                 goto cache_shader;
             }
@@ -1506,12 +1555,19 @@ static GLuint gxm_translate_shader(const SceGxmProgram *program, GLenum stage, c
             g_gl->glDeleteShader(shader);
             gxm_shader_cache_remove(cache_hash);
             free(glsl);
+            if (standard_blend) {
+                allow_fast_blend = false;
+                attempt_fast = false;
+                standard_blend = false;
+                cache_hash = normal_hash;
+            }
         }
 
         {
             uint32_t *spirv = NULL;
             uint32_t num_instr = 0;
             bool applied = false;
+            bool fast_applied = false;
             const char *dump_dir = vita2native_env_str("VITA2NATIVE_DEBUG_DUMP_SHADERS");
             /* Host render targets are always GL_RGBA8, so the storage image
                qualifier must match even if the guest asked for another layout. */
@@ -1521,19 +1577,25 @@ static GLuint gxm_translate_shader(const SceGxmProgram *program, GLenum stage, c
             g_shader_dump_hash = cache_hash;
             g_shader_dump_dir = dump_dir ? dump_dir : NULL;
 
-            if (!convert_gxp_to_spirv_c_hinted(&spirv, &num_instr, program, name, false, barrier,
-                                               fetch, false, attributes, count, fragment_formats,
-                                               vertex_formats, spirv_color_format, false, false,
-                                               g_shader_dump_dir ? gxm_shader_dump : NULL)) {
+            if (!convert_gxp_to_spirv_c_blend(
+                    &spirv, &num_instr, program, name, false, barrier, fetch, false, attributes,
+                    count, fragment_formats, vertex_formats, spirv_color_format, false, false,
+                    g_shader_dump_dir ? gxm_shader_dump : NULL,
+                    attempt_fast ? &fast_applied : NULL)) {
                 g_shader_dump_dir = NULL;
                 LOG("SceGxm: GXP -> SPIR-V failed for %s", name);
                 return 0;
             }
 
             g_shader_dump_dir = NULL;
+            standard_blend = fast_applied;
+            cache_hash = standard_blend ? fast_hash : normal_hash;
+            fetch_shader = fetch && !standard_blend;
 
-            if (spirv_to_glsl_es(spirv, num_instr, fetch,
-                                 fetch && gxm_framebuffer_fetch_kind() == GXM_FETCH_ARM,
+            if (hash_out)
+                *hash_out = cache_hash;
+            if (spirv_to_glsl_es(spirv, num_instr, fetch_shader,
+                                 fetch_shader && gxm_framebuffer_fetch_kind() == GXM_FETCH_ARM,
                                  draw_index_location, &applied, &glsl) != 0) {
                 free(spirv);
                 LOG("SceGxm: SPIR-V -> GLSL ES failed for %s", name);
@@ -1561,7 +1623,9 @@ static GLuint gxm_translate_shader(const SceGxmProgram *program, GLenum stage, c
 
         LOG("SceGxm: shader cache miss %08x (%s) program %p%s", cache_hash, name,
             (const void *)program,
-            fetch ? " (framebuffer fetch)" : barrier ? " (texture barrier)" : "");
+            standard_blend ? " (hardware blend)"
+                           : fetch_shader ? " (framebuffer fetch)"
+                                          : barrier ? " (texture barrier)" : "");
         shader = gxm_create_compiled_shader(stage, name, glsl, &compiled);
         if (compiled && !debug_colors && !debug_texcolor)
             gxm_shader_cache_write(cache_hash, glsl);
@@ -1574,6 +1638,14 @@ static GLuint gxm_translate_shader(const SceGxmProgram *program, GLenum stage, c
         if (!compiled && draw_index_location >= 0) {
             LOG("SceGxm: per-draw uniform shader rejected (%s), retrying without", name);
             draw_index_location = -1;
+            continue;
+        }
+
+        if (!compiled && standard_blend) {
+            LOG("SceGxm: hardware blend shader rejected (%s), retrying without", name);
+            allow_fast_blend = false;
+            attempt_fast = false;
+            standard_blend = false;
             continue;
         }
 
@@ -1622,6 +1694,7 @@ cache_shader:
             entry->stage = stage;
             entry->shader = shader;
             entry->draw_uniforms = draw_uniforms;
+            entry->standard_blend = standard_blend;
             entry->last_used = ++g_cached_shader_clock;
         }
 
@@ -1629,7 +1702,10 @@ cache_shader:
             *draw_uniforms_out = draw_uniforms;
         if (texture_barrier_out)
             *texture_barrier_out =
-                compiled && barrier && vita3k_gxm_program_uses_frag_color(program);
+                compiled && !standard_blend && barrier &&
+                vita3k_gxm_program_uses_frag_color(program);
+        if (standard_blend_out)
+            *standard_blend_out = compiled && standard_blend;
 
         return compiled ? shader : 0;
     }
@@ -3306,24 +3382,52 @@ static int gxm_no_depth_test(void)
 
 static void gxm_apply_cull(SceGxmContext *context)
 {
+    bool front_explicit = context->front_fragment_program_enable ==
+                          SCE_GXM_FRAGMENT_PROGRAM_DISABLED;
+    bool back_explicit = context->back_fragment_program_enable ==
+                         SCE_GXM_FRAGMENT_PROGRAM_DISABLED;
+    bool both_disabled =
+        front_explicit && (back_explicit || context->two_sided == SCE_GXM_TWO_SIDED_DISABLED);
+    bool front_off = !both_disabled && front_explicit;
+    bool back_off = !both_disabled &&
+                    (context->two_sided == SCE_GXM_TWO_SIDED_DISABLED ? front_explicit
+                                                                      : back_explicit);
+    bool cull_front = false, cull_back = false;
+
     if (gxm_no_cull()) {
         g_gl->glDisable(GL_CULL_FACE);
         return;
     }
 
+    /* A disabled fragment program side discards those fragments; face culling
+       removes the same primitives without discard checks in the shader. */
     switch (context->cull_mode) {
     case SCE_GXM_CULL_CW:
-        g_gl->glEnable(GL_CULL_FACE);
-        g_gl->glCullFace(GL_BACK);
+        cull_back = true;
         break;
     case SCE_GXM_CULL_CCW:
-        g_gl->glEnable(GL_CULL_FACE);
-        g_gl->glCullFace(GL_FRONT);
+        cull_front = true;
         break;
     case SCE_GXM_CULL_NONE:
     default:
-        g_gl->glDisable(GL_CULL_FACE);
         break;
+    }
+    if (both_disabled) {
+        cull_front = true;
+        cull_back = true;
+    } else {
+        if (front_off)
+            cull_front = true;
+        if (back_off)
+            cull_back = true;
+    }
+
+    if (cull_front || cull_back) {
+        g_gl->glEnable(GL_CULL_FACE);
+        g_gl->glCullFace(cull_front && cull_back ? GL_FRONT_AND_BACK
+                                                 : cull_front ? GL_FRONT : GL_BACK);
+    } else {
+        g_gl->glDisable(GL_CULL_FACE);
     }
 }
 
@@ -3607,7 +3711,14 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
     if (fp) {
         const SceGxmBlendInfo *b = &fp->blendInfo;
 
-        if (gxm_force_blend()) {
+        if (fp->standard_blend) {
+            /* Shader SOP2 was translated to a pass-through of the source;
+               its alpha blend runs as fixed-function GL blending. */
+            g_gl->glEnable(GL_BLEND);
+            g_gl->glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+            g_gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA,
+                                      GL_ONE_MINUS_SRC_ALPHA);
+        } else if (gxm_force_blend()) {
             /* Diagnostic: override the guest blend state. */
             g_gl->glEnable(GL_BLEND);
             g_gl->glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -8890,10 +9001,10 @@ static void gxm_batch_flush(SceGxmContext *context)
                                context->index_arena.used);
         if (batch->draw_uniforms && batch->vertex_program &&
             batch->vertex_program->draw_uniform_location >= 0) {
-            gxm_arena_commit(&context->draw_uniform_arena, GL_UNIFORM_BUFFER, 0,
-                             context->draw_uniform_arena.used);
-            gxm_arena_commit(&context->draw_index_arena, GL_ARRAY_BUFFER, 0,
-                             context->draw_index_arena.used);
+            gxm_arena_commit_batch(&context->draw_uniform_arena, GL_UNIFORM_BUFFER,
+                                   context->draw_uniform_arena.used);
+            gxm_arena_commit_batch(&context->draw_index_arena, GL_ARRAY_BUFFER,
+                                   context->draw_index_arena.used);
             if (g_bound_draw_uniform_block != context->draw_uniform_arena.buffer) {
                 g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, GXM_DRAW_UNIFORM_BINDING,
                                        context->draw_uniform_arena.buffer);
@@ -9668,7 +9779,7 @@ static void gxm_ensure_shaders(SceGxmContext *context)
                                               vp->attributes, vp->attributeCount, fragment_formats,
                                               vertex_formats, color_format, vs_mask,
                                               &vp->shader_hash, draw_index_location,
-                                              &draw_uniforms, NULL);
+                                              &draw_uniforms, NULL, NULL);
             vp->draw_uniform_location =
                 draw_uniforms && vp->shader ? draw_index_location : -1;
             vp->hint_signature = vs_signature;
@@ -9686,13 +9797,15 @@ static void gxm_ensure_shaders(SceGxmContext *context)
         /* The mask-update program is precompiled and has no GXP header. */
         if (fp->programId && (!fp->shader || fp->hint_signature != fs_signature)) {
             bool uses_barrier = false;
+            bool standard_blend = false;
 
             fp->shader = gxm_translate_shader(fp->programId->programHeader, GL_FRAGMENT_SHADER,
                                               "frag", NULL, 0, fragment_formats, vertex_formats,
                                               color_format, fs_mask, &fp->shader_hash, -1, NULL,
-                                              &uses_barrier);
+                                              &uses_barrier, &standard_blend);
             fp->hint_signature = fs_signature;
             fp->uses_texture_barrier = uses_barrier;
+            fp->standard_blend = standard_blend;
         }
     }
 
