@@ -59,6 +59,10 @@ void build_footer(FooterWidgets &f, lv_obj_t *parent)
 
     f.title = label(f.layer, 72, 18, "VITA2NATIVE", fonts.mono_16, color_text);
     set_letter_space(f.title, 1);
+
+    f.meta = label(f.layer, 0, 0, "", fonts.mono_16, color_text_mute);
+    set_letter_space(f.meta, 1);
+    lv_obj_align(f.meta, LV_ALIGN_RIGHT_MID, -S(24), 0);
 }
 
 void build_splash(SplashWidgets &s, lv_obj_t *parent)
@@ -221,6 +225,17 @@ void sync_footer(const Model &model, uint32_t)
     else if (model.screen == Screen::Options)
         title = "OPTIONS";
     set_text(g_ui.footer.title, title);
+
+    char meta[32] = {};
+    if (model.screen == Screen::Home) {
+        std::snprintf(meta, sizeof(meta), "%02d %s", static_cast<int>(model.games.size()),
+                      model.games.size() == 1 ? "GAME" : "GAMES");
+    } else if (model.screen == Screen::Download) {
+        std::snprintf(meta, sizeof(meta), "%02d %s", static_cast<int>(model.filtered.size()),
+                      model.filtered.size() == 1 ? "RESULT" : "RESULTS");
+    }
+    set_text(g_ui.footer.meta, meta);
+    set_visible(g_ui.footer.meta, meta[0] != '\0');
 }
 
 void sync(const Model &model)

@@ -73,15 +73,9 @@ void build_home(HomeWidgets &h, lv_obj_t *parent)
 {
     h.layer = box(parent, 0, 0, screen_width, content_height, color_bg, LV_OPA_TRANSP);
 
-    h.eyebrow = label(h.layer, 24, 18, "ALL GAMES", fonts.mono_16, color_text_mute);
-    set_letter_space(h.eyebrow, 1);
-    h.count = label(h.layer, 0, 18, "00 GAMES", fonts.mono_16, color_text_mute);
-    set_letter_space(h.count, 1);
-    lv_obj_align(h.count, LV_ALIGN_TOP_RIGHT, -S(24), S(18));
-
     for (int i = 0; i < home_visible_rows; ++i) {
         HomeRow &row = h.rows[static_cast<size_t>(i)];
-        row.root = box(h.layer, 24, 44.0f + i * 94.0f, 592, 86, color_surface, 255, 6, 1,
+        row.root = box(h.layer, 24, 28.0f + i * 94.0f, 592, 86, color_surface, 255, 6, 1,
                        color_border);
 
         row.icon_card = box(row.root, 14, 13, 60, 60, color_surface_3, 255, 4, 1, color_border);
@@ -107,24 +101,19 @@ void build_home(HomeWidgets &h, lv_obj_t *parent)
         lv_obj_align(row.chevron, LV_ALIGN_RIGHT_MID, -S(20), 0);
     }
 
-    h.empty = box(h.layer, 24, 44, 592, 368, color_surface, 255, 6, 1, color_border);
+    h.empty = box(h.layer, 24, 28, 592, 368, color_surface, 255, 6, 1, color_border);
     h.empty_title = label(h.empty, 0, 0, "Your library is empty", fonts.semibold_24, color_text);
     lv_obj_align(h.empty_title, LV_ALIGN_CENTER, 0, 0);
     lv_obj_add_flag(h.empty, LV_OBJ_FLAG_HIDDEN);
 
-    h.scroll_track = box(h.layer, 622, 44, 2, 368, color_border, 255, 1);
-    h.scroll_thumb = box(h.layer, 622, 44, 2, 100, color_text_mute, 150, 1);
+    h.scroll_track = box(h.layer, 622, 28, 2, 368, color_border, 255, 1);
+    h.scroll_thumb = box(h.layer, 622, 28, 2, 100, color_text_mute, 150, 1);
     lv_obj_add_flag(h.scroll_track, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(h.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
 }
 
 void sync_home(const Model &model, uint32_t)
 {
-    char count[32];
-    std::snprintf(count, sizeof(count), "%02d %s", static_cast<int>(model.games.size()),
-                  model.games.size() == 1 ? "GAME" : "GAMES");
-    set_text(ui().home.count, count);
-
     const bool empty = model.games.empty();
     set_visible(ui().home.empty, empty);
     for (int i = 0; i < home_visible_rows; ++i)
@@ -140,10 +129,9 @@ void sync_home(const Model &model, uint32_t)
             std::max(40.0f, track_h * home_visible_rows / static_cast<float>(total));
         const float max_scroll = static_cast<float>(total - home_visible_rows);
         const float thumb_y =
-            44.0f + (track_h - thumb_h) * (model.home_scroll / max_scroll);
+            28.0f + (track_h - thumb_h) * (model.home_scroll / max_scroll);
         set_size_if_changed(ui().home.scroll_thumb, S(2.0f), S(thumb_h));
         set_pos_if_changed(ui().home.scroll_thumb, S(622.0f), S(thumb_y));
     }
-
 }
 } // namespace launcher::next::ui

@@ -26,8 +26,6 @@ struct HomeRow {
 
 struct HomeWidgets {
     lv_obj_t *layer = nullptr;
-    lv_obj_t *eyebrow = nullptr;
-    lv_obj_t *count = nullptr;
     std::array<HomeRow, home_visible_rows> rows;
     lv_obj_t *scroll_track = nullptr;
     lv_obj_t *scroll_thumb = nullptr;
@@ -53,8 +51,6 @@ struct DownloadWidgets {
     lv_obj_t *sync = nullptr;
     lv_obj_t *sync_icon = nullptr;
     lv_obj_t *sync_label = nullptr;
-    lv_obj_t *eyebrow = nullptr;
-    lv_obj_t *results = nullptr;
     std::array<DownloadRow, download_visible_rows> rows;
     lv_obj_t *scroll_track = nullptr;
     lv_obj_t *scroll_thumb = nullptr;
@@ -84,6 +80,7 @@ struct FooterWidgets {
     lv_obj_t *line = nullptr;
     lv_obj_t *mark = nullptr;
     lv_obj_t *title = nullptr;
+    lv_obj_t *meta = nullptr;
 };
 
 struct SplashWidgets {

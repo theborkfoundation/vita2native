@@ -80,15 +80,9 @@ void build_download(DownloadWidgets &d, lv_obj_t *parent)
     d.sync_label = label(sync_row, 0, 0, "SYNC", fonts.mono_16, color_text_dim);
     set_letter_space(d.sync_label, 1);
 
-    d.eyebrow = label(d.layer, 24, 66, "CATALOG", fonts.mono_16, color_text_mute);
-    set_letter_space(d.eyebrow, 1);
-    d.results = label(d.layer, 0, 66, "00 RESULTS", fonts.mono_16, color_text_mute);
-    set_letter_space(d.results, 1);
-    lv_obj_align(d.results, LV_ALIGN_TOP_RIGHT, -S(24), S(66));
-
     for (int i = 0; i < download_visible_rows; ++i) {
         DownloadRow &row = d.rows[static_cast<size_t>(i)];
-        row.root = box(d.layer, 24, 92.0f + i * 65.0f, 592, 60, color_surface, 255, 5, 1,
+        row.root = box(d.layer, 24, 70.0f + i * 65.0f, 592, 60, color_surface, 255, 5, 1,
                        color_border);
         row.name = label(row.root, 14, 7, "", fonts.medium_16, color_text, 440);
         row.meta = label(row.root, 14, 31, "", fonts.mono_16, color_text_dim, 440);
@@ -97,12 +91,12 @@ void build_download(DownloadWidgets &d, lv_obj_t *parent)
         lv_obj_align(row.badge, LV_ALIGN_RIGHT_MID, -S(16), 0);
     }
 
-    d.scroll_track = box(d.layer, 622, 92, 2, 320, color_border, 255, 1);
-    d.scroll_thumb = box(d.layer, 622, 92, 2, 100, color_text_mute, 150, 1);
+    d.scroll_track = box(d.layer, 622, 70, 2, 320, color_border, 255, 1);
+    d.scroll_thumb = box(d.layer, 622, 70, 2, 100, color_text_mute, 150, 1);
     lv_obj_add_flag(d.scroll_track, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(d.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
 
-    d.empty = box(d.layer, 24, 92, 592, 320, color_surface, 255, 6, 1, color_border);
+    d.empty = box(d.layer, 24, 70, 592, 320, color_surface, 255, 6, 1, color_border);
     d.empty_title = label(d.empty, 0, 0, "No titles found", fonts.semibold_20, color_text);
     lv_obj_align(d.empty_title, LV_ALIGN_CENTER, 0, -S(12));
     d.empty_body = label(d.empty, 0, 0, "Try another region filter.", fonts.body_16,
@@ -136,11 +130,6 @@ void sync_download(const Model &model, uint32_t)
         lv_obj_set_style_text_color(d.search_label, C(color_text), 0);
     }
 
-    char results[32];
-    std::snprintf(results, sizeof(results), "%02d %s", static_cast<int>(model.filtered.size()),
-                  model.filtered.size() == 1 ? "RESULT" : "RESULTS");
-    set_text(d.results, results);
-
     const bool empty = model.filtered.empty();
     set_visible(d.empty, empty);
     if (empty) {
@@ -169,7 +158,7 @@ void sync_download(const Model &model, uint32_t)
             std::max(32.0f, track_h * download_visible_rows / static_cast<float>(count));
         const float max_scroll = static_cast<float>(count - download_visible_rows);
         const float thumb_y =
-            92.0f + (track_h - thumb_h) * (model.download_scroll / max_scroll);
+            70.0f + (track_h - thumb_h) * (model.download_scroll / max_scroll);
         set_size_if_changed(d.scroll_thumb, S(2.0f), S(thumb_h));
         set_pos_if_changed(d.scroll_thumb, S(622.0f), S(thumb_y));
     }
