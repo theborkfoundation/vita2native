@@ -58,12 +58,12 @@ void build_download(DownloadWidgets &d, lv_obj_t *parent)
     d.layer = box(parent, 0, 0, screen_width, content_height, color_bg, LV_OPA_TRANSP);
 
     d.search = box(d.layer, 24, 18, 360, 40, color_surface, 255, 6, 1, color_border);
-    d.search_icon = label(d.search, 14, 11, icons::search, fonts.icon_16, color_text_mute);
-    d.search_label = label(d.search, 38, 11, "Search titles...", fonts.body_15, color_text_mute,
+    d.search_icon = label(d.search, 14, 12, icons::search, fonts.icon_16, color_text_mute);
+    d.search_label = label(d.search, 38, 10, "Search titles...", fonts.body_16, color_text_mute,
                            300);
 
     d.region = box(d.layer, 392, 18, 104, 40, color_surface, 255, 6, 1, color_border);
-    d.region_label = centered_label(d.region, "ALL", fonts.mono_11, color_text);
+    d.region_label = centered_label(d.region, "ALL", fonts.mono_16, color_text);
     lv_obj_t *region_chevron =
         label(d.region, 0, 0, icons::chevron_down, fonts.icon_16, color_text_mute);
     lv_obj_align(region_chevron, LV_ALIGN_RIGHT_MID, -S(12), 0);
@@ -77,22 +77,22 @@ void build_download(DownloadWidgets &d, lv_obj_t *parent)
     lv_obj_set_pos(sync_row, 0, 0);
     flex_row(sync_row, 6, LV_FLEX_ALIGN_CENTER);
     d.sync_icon = label(sync_row, 0, 0, icons::refresh_cw, fonts.icon_16, color_text_dim);
-    d.sync_label = label(sync_row, 0, 0, "SYNC", fonts.mono_10, color_text_dim);
+    d.sync_label = label(sync_row, 0, 0, "SYNC", fonts.mono_16, color_text_dim);
     set_letter_space(d.sync_label, 1);
 
-    d.eyebrow = label(d.layer, 24, 70, "CATALOG", fonts.mono_10, color_text_mute);
-    set_letter_space(d.eyebrow, 2);
-    d.results = label(d.layer, 0, 70, "00 RESULTS", fonts.mono_10, color_text_mute);
+    d.eyebrow = label(d.layer, 24, 66, "CATALOG", fonts.mono_16, color_text_mute);
+    set_letter_space(d.eyebrow, 1);
+    d.results = label(d.layer, 0, 66, "00 RESULTS", fonts.mono_16, color_text_mute);
     set_letter_space(d.results, 1);
-    lv_obj_align(d.results, LV_ALIGN_TOP_RIGHT, -S(24), S(70));
+    lv_obj_align(d.results, LV_ALIGN_TOP_RIGHT, -S(24), S(66));
 
     for (int i = 0; i < download_visible_rows; ++i) {
         DownloadRow &row = d.rows[static_cast<size_t>(i)];
         row.root = box(d.layer, 24, 92.0f + i * 65.0f, 592, 60, color_surface, 255, 5, 1,
                        color_border);
-        row.name = label(row.root, 14, 9, "", fonts.medium_16, color_text, 480);
-        row.meta = label(row.root, 14, 34, "", fonts.mono_11, color_text_dim, 480);
-        row.badge = label(row.root, 0, 0, "GET", fonts.mono_10, color_text_mute);
+        row.name = label(row.root, 14, 7, "", fonts.medium_16, color_text, 440);
+        row.meta = label(row.root, 14, 31, "", fonts.mono_16, color_text_dim, 440);
+        row.badge = label(row.root, 0, 0, "GET", fonts.mono_16, color_text_mute);
         set_letter_space(row.badge, 1);
         lv_obj_align(row.badge, LV_ALIGN_RIGHT_MID, -S(16), 0);
     }
@@ -105,7 +105,7 @@ void build_download(DownloadWidgets &d, lv_obj_t *parent)
     d.empty = box(d.layer, 24, 92, 592, 320, color_surface, 255, 6, 1, color_border);
     d.empty_title = label(d.empty, 0, 0, "No titles found", fonts.semibold_20, color_text);
     lv_obj_align(d.empty_title, LV_ALIGN_CENTER, 0, -S(12));
-    d.empty_body = label(d.empty, 0, 0, "Try another region filter.", fonts.body_14,
+    d.empty_body = label(d.empty, 0, 0, "Try another region filter.", fonts.body_16,
                          color_text_dim);
     lv_obj_align(d.empty_body, LV_ALIGN_CENTER, 0, S(16));
     lv_obj_add_flag(d.empty, LV_OBJ_FLAG_HIDDEN);

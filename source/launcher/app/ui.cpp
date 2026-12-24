@@ -57,11 +57,11 @@ void build_footer(FooterWidgets &f, lv_obj_t *parent)
     lv_image_set_src(f.mark, loader_mark(S(18)));
     lv_obj_set_pos(f.mark, S(24), S((bar_height - 18) / 2.0f));
 
-    f.title = label(f.layer, 72, 21, "VITA2NATIVE", fonts.mono_12, color_text);
-    set_letter_space(f.title, 2);
+    f.title = label(f.layer, 72, 18, "VITA2NATIVE", fonts.mono_16, color_text);
+    set_letter_space(f.title, 1);
 
-    f.guides = transparent_layer(f.layer, 160, 0, 456, bar_height);
-    flex_row(f.guides, 14, LV_FLEX_ALIGN_END);
+    f.guides = transparent_layer(f.layer, 200, 0, 416, bar_height);
+    flex_row(f.guides, 6, LV_FLEX_ALIGN_END);
 }
 
 void build_splash(SplashWidgets &s, lv_obj_t *parent)
@@ -81,16 +81,16 @@ void build_splash(SplashWidgets &s, lv_obj_t *parent)
 void build_confirm(ConfirmWidgets &c, lv_obj_t *parent)
 {
     c.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
-    c.card = box(c.backdrop, 130, 145, 380, 192, color_surface_2, 255, 8, 1, color_border_strong);
+    c.card = box(c.backdrop, 100, 130, 440, 220, color_surface_2, 255, 8, 1, color_border_strong);
 
-    c.title = label(c.card, 24, 24, "", fonts.semibold_20, color_text, 332);
-    c.body = wrap_label(c.card, 24, 56, 332, 54, "", fonts.body_15, color_text_dim);
+    c.title = label(c.card, 24, 20, "", fonts.semibold_20, color_text, 392);
+    c.body = wrap_label(c.card, 24, 52, 392, 88, "", fonts.body_16, color_text_dim);
 
-    c.cancel = box(c.card, 148, 132, 100, 38, color_surface_2, 255, 4, 1, color_border_strong);
-    c.cancel_label = centered_label(c.cancel, "CANCEL", fonts.medium_14, color_text_dim);
+    c.cancel = box(c.card, 208, 160, 100, 38, color_surface_2, 255, 4, 1, color_border_strong);
+    c.cancel_label = centered_label(c.cancel, "CANCEL", fonts.medium_16, color_text_dim);
 
-    c.confirm = box(c.card, 256, 132, 100, 38, color_accent, 255, 4);
-    c.confirm_label = centered_label(c.confirm, "QUIT", fonts.medium_14, color_bg);
+    c.confirm = box(c.card, 316, 160, 100, 38, color_accent, 255, 4);
+    c.confirm_label = centered_label(c.confirm, "QUIT", fonts.medium_16, color_bg);
 
     lv_obj_add_flag(c.backdrop, LV_OBJ_FLAG_HIDDEN);
 }
@@ -98,7 +98,7 @@ void build_confirm(ConfirmWidgets &c, lv_obj_t *parent)
 void build_toast(ToastWidgets &t, lv_obj_t *parent)
 {
     t.root = box(parent, 0, 374, 320, 36, color_surface_2, 255, 6, 1, color_border_strong);
-    t.label = label(t.root, 16, 11, "", fonts.medium_14, color_text, 288);
+    t.label = label(t.root, 16, 8, "", fonts.medium_16, color_text, 288);
     lv_obj_add_flag(t.root, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -107,13 +107,13 @@ void rebuild_guides_for(const Model &model)
     lv_obj_clean(g_ui.footer.guides);
 
     auto add_guide = [&](std::initializer_list<const char *> keys, const char *action) {
-        lv_obj_t *item = transparent_layer(g_ui.footer.guides, 0, 0, 10, 18);
-        lv_obj_set_size(item, LV_SIZE_CONTENT, S(18));
-        flex_row(item, 6);
+        lv_obj_t *item = transparent_layer(g_ui.footer.guides, 0, 0, 10, 24);
+        lv_obj_set_size(item, LV_SIZE_CONTENT, S(24));
+        flex_row(item, 4);
         for (const char *key : keys)
             make_keycap(item, key);
-        lv_obj_t *text = label(item, 0, 4, action, fonts.mono_10, color_text_mute);
-        set_letter_space(text, 1);
+        lv_obj_t *text = label(item, 0, 0, action, fonts.mono_16, color_text_mute);
+        set_letter_space(text, 0);
     };
 
     if (model.search_keyboard_open) {
@@ -160,7 +160,6 @@ void rebuild_guides_for(const Model &model)
             add_guide({ "A" }, "PLAY");
             add_guide({ "X" }, "OPTIONS");
             add_guide({ "B" }, "EXIT");
-            add_guide({ "L1", "R1" }, "SCROLL");
         }
         break;
     case Screen::Download:
@@ -175,13 +174,10 @@ void rebuild_guides_for(const Model &model)
             add_guide({ "A" }, "SYNC");
         }
         add_guide({ "B" }, "BACK");
-        if (model.download_focus == DownloadFocus::List)
-            add_guide({ "L1", "R1" }, "SCROLL");
         break;
     case Screen::Options:
         add_guide({ "A" }, "TOGGLE");
         add_guide({ "B" }, "BACK");
-        add_guide({ "L1", "R1" }, "SCROLL");
         break;
     }
     add_guide({ "←", "→" }, "SCREENS");

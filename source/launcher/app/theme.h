@@ -7,9 +7,8 @@
 namespace launcher::next::ui
 {
 /*
- * 3.5" 640x480 is about 229 PPI (0.111 mm per pixel). The layout is tuned for
- * that panel: 24 px page margins, 16 px body text, 60-86 px rows and 20x18 px
- * keyboard caps rather than desktop-sized controls.
+ * 3.5" 640x480 is about 229 PPI (0.111 mm per pixel). Every text font is at
+ * least 16 px so captions and metadata stay readable on the small panel.
  */
 inline constexpr int screen_width = 640;
 inline constexpr int screen_height = 480;
@@ -32,32 +31,13 @@ inline constexpr uint32_t color_danger_bg = 0xe5484d;
 inline constexpr uint32_t color_success = 0x50e3c2;
 
 struct Fonts {
-    lv_font_t *body_11 = nullptr;
-    lv_font_t *body_13 = nullptr;
-    lv_font_t *body_14 = nullptr;
-    lv_font_t *body_15 = nullptr;
     lv_font_t *body_16 = nullptr;
-
-    lv_font_t *medium_11 = nullptr;
-    lv_font_t *medium_12 = nullptr;
-    lv_font_t *medium_14 = nullptr;
     lv_font_t *medium_16 = nullptr;
-
-    lv_font_t *semibold_15 = nullptr;
     lv_font_t *semibold_17 = nullptr;
     lv_font_t *semibold_20 = nullptr;
     lv_font_t *semibold_22 = nullptr;
     lv_font_t *semibold_24 = nullptr;
-    lv_font_t *semibold_28 = nullptr;
-
-    lv_font_t *mono_8 = nullptr;
-    lv_font_t *mono_9 = nullptr;
-    lv_font_t *mono_10 = nullptr;
-    lv_font_t *mono_11 = nullptr;
-    lv_font_t *mono_12 = nullptr;
-
-    lv_font_t *icon_12 = nullptr;
-    lv_font_t *icon_14 = nullptr;
+    lv_font_t *mono_16 = nullptr;
     lv_font_t *icon_16 = nullptr;
     lv_font_t *icon_18 = nullptr;
 };

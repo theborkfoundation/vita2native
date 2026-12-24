@@ -73,11 +73,11 @@ void build_home(HomeWidgets &h, lv_obj_t *parent)
 {
     h.layer = box(parent, 0, 0, screen_width, content_height, color_bg, LV_OPA_TRANSP);
 
-    h.eyebrow = label(h.layer, 24, 20, "ALL GAMES", fonts.mono_10, color_text_mute);
-    set_letter_space(h.eyebrow, 2);
-    h.count = label(h.layer, 0, 20, "00 GAMES", fonts.mono_10, color_text_mute);
+    h.eyebrow = label(h.layer, 24, 18, "ALL GAMES", fonts.mono_16, color_text_mute);
+    set_letter_space(h.eyebrow, 1);
+    h.count = label(h.layer, 0, 18, "00 GAMES", fonts.mono_16, color_text_mute);
     set_letter_space(h.count, 1);
-    lv_obj_align(h.count, LV_ALIGN_TOP_RIGHT, -S(24), S(20));
+    lv_obj_align(h.count, LV_ALIGN_TOP_RIGHT, -S(24), S(18));
 
     for (int i = 0; i < home_visible_rows; ++i) {
         HomeRow &row = h.rows[static_cast<size_t>(i)];
@@ -96,10 +96,10 @@ void build_home(HomeWidgets &h, lv_obj_t *parent)
 
         row.fallback = centered_label(row.icon_card, "", fonts.semibold_20, color_text_mute);
 
-        row.name = label(row.root, 92, 13, "", fonts.semibold_20, color_text, 380);
-        row.meta = label(row.root, 92, 43, "", fonts.mono_11, color_text_dim, 390);
+        row.name = label(row.root, 92, 18, "", fonts.semibold_20, color_text, 380);
+        row.meta = label(row.root, 92, 47, "", fonts.mono_16, color_text_dim, 390);
 
-        row.action = label(row.root, 0, 0, "", fonts.mono_10, color_text);
+        row.action = label(row.root, 0, 0, "", fonts.mono_16, color_text);
         set_letter_space(row.action, 1);
         lv_obj_align(row.action, LV_ALIGN_RIGHT_MID, -S(50), 0);
 

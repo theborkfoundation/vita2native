@@ -90,11 +90,11 @@ void sync_confirm(const Model &model, float progress)
         ui().last_confirm_game = model.menu_game;
     }
 
-    set_size_if_changed(c.card, S(380), S(quit ? 170 : 192));
-    set_size_if_changed(c.body, S(332), S(quit ? 30 : 54));
-    const float button_y = quit ? 112.0f : 132.0f;
-    set_pos_if_changed(c.cancel, S(148), S(button_y));
-    set_pos_if_changed(c.confirm, S(256), S(button_y));
+    set_size_if_changed(c.card, S(440), S(quit ? 184 : 220));
+    set_size_if_changed(c.body, S(392), S(quit ? 40 : 88));
+    const float button_y = quit ? 124.0f : 160.0f;
+    set_pos_if_changed(c.cancel, S(208), S(button_y));
+    set_pos_if_changed(c.confirm, S(316), S(button_y));
 
     const bool cancel_focus = model.confirm_focus == 0;
     set_focus_ring(c.cancel, cancel_focus);
@@ -103,7 +103,7 @@ void sync_confirm(const Model &model, float progress)
     const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
     lv_obj_set_style_bg_opa(c.backdrop, backdrop_opa, 0);
     set_opa_if_changed(c.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
-    set_pos_if_changed(c.card, S(130), S(145 + 8.0f * (1.0f - progress)));
+    set_pos_if_changed(c.card, S(100), S((quit ? 148.0f : 130.0f) + 8.0f * (1.0f - progress)));
 }
 
 void sync_menu(const Model &model, float progress)
@@ -141,7 +141,7 @@ void sync_menu(const Model &model, float progress)
     const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
     lv_obj_set_style_bg_opa(m.backdrop, backdrop_opa, 0);
     set_opa_if_changed(m.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
-    set_pos_if_changed(m.card, S(110), S(100 + 8.0f * (1.0f - progress)));
+    set_pos_if_changed(m.card, S(100), S(90 + 8.0f * (1.0f - progress)));
 }
 
 void sync_about(float progress)
@@ -151,7 +151,7 @@ void sync_about(float progress)
     const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
     lv_obj_set_style_bg_opa(a.backdrop, backdrop_opa, 0);
     set_opa_if_changed(a.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
-    set_pos_if_changed(a.card, S(100), S(110 + 8.0f * (1.0f - progress)));
+    set_pos_if_changed(a.card, S(80), S(90 + 8.0f * (1.0f - progress)));
 }
 
 void sync_download_modal(const Model &model, float progress)
@@ -196,14 +196,14 @@ void sync_download_modal(const Model &model, float progress)
                   static_cast<int>(std::lround(done * 100.0f)));
     set_text(d.percent, percent);
 
-    const int32_t fill = S(392.0f * done);
+    const int32_t fill = S(432.0f * done);
     if (lv_obj_get_width(d.bar_fill) != fill)
         lv_obj_set_width(d.bar_fill, fill);
 
     const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
     lv_obj_set_style_bg_opa(d.backdrop, backdrop_opa, 0);
     set_opa_if_changed(d.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
-    set_pos_if_changed(d.card, S(100), S(135 + 8.0f * (1.0f - progress)));
+    set_pos_if_changed(d.card, S(80), S(130 + 8.0f * (1.0f - progress)));
 }
 
 void sync_settings_modal(const Model &model, float progress)
@@ -250,7 +250,7 @@ void sync_settings_modal(const Model &model, float progress)
     const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
     lv_obj_set_style_bg_opa(s.backdrop, backdrop_opa, 0);
     set_opa_if_changed(s.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
-    set_pos_if_changed(s.card, S(80), S(60 + 8.0f * (1.0f - progress)));
+    set_pos_if_changed(s.card, S(60), S(40 + 8.0f * (1.0f - progress)));
 }
 
 void sync_search_keyboard(const Model &model, uint32_t now)
@@ -299,7 +299,7 @@ void sync_search_keyboard(const Model &model, uint32_t now)
 void build_menu(GameMenuWidgets &m, lv_obj_t *parent)
 {
     m.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
-    m.card = box(m.backdrop, 110, 100, 420, 240, color_surface_2, 255, 8, 1,
+    m.card = box(m.backdrop, 100, 90, 440, 260, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
     m.icon_card = box(m.card, 20, 16, 40, 40, color_surface_3, 255, 4, 1, color_border);
@@ -310,36 +310,36 @@ void build_menu(GameMenuWidgets &m, lv_obj_t *parent)
     set_visible(m.icon, false);
     m.fallback = centered_label(m.icon_card, "", fonts.semibold_17, color_text_mute);
 
-    m.name = label(m.card, 72, 14, "", fonts.semibold_20, color_text, 320);
-    m.title_id = label(m.card, 72, 42, "", fonts.mono_10, color_text_mute, 320);
+    m.name = label(m.card, 72, 12, "", fonts.semibold_20, color_text, 340);
+    m.title_id = label(m.card, 72, 40, "", fonts.mono_16, color_text_mute, 340);
     set_letter_space(m.title_id, 1);
 
-    box(m.card, 12, 72, 396, 1, color_border, 255);
+    box(m.card, 12, 72, 416, 1, color_border, 255);
 
     {
         MenuItemWidgets &item = m.items[0];
-        item.root = box(m.card, 12, 84, 396, 58, color_surface_2, 255, 4, 1, color_surface_2);
-        item.title = label(item.root, 14, 9, "Game settings", fonts.medium_16, color_text);
-        item.sub = label(item.root, 14, 32, "Frame skip, render scale, MSAA and overlay",
-                         fonts.body_13, color_text_dim, 340);
+        item.root = box(m.card, 12, 84, 416, 58, color_surface_2, 255, 4, 1, color_surface_2);
+        item.title = label(item.root, 14, 8, "Game settings", fonts.medium_16, color_text);
+        item.sub = label(item.root, 14, 29, "Frame skip, render scale, MSAA and overlay",
+                         fonts.body_16, color_text_dim, 340);
         item.chevron = label(item.root, 0, 0, icons::chevron_right, fonts.icon_16,
                              color_text_mute);
         lv_obj_align(item.chevron, LV_ALIGN_RIGHT_MID, -S(14), 0);
     }
     {
         MenuItemWidgets &item = m.items[1];
-        item.root = box(m.card, 12, 148, 396, 58, color_surface_2, 255, 4, 1,
+        item.root = box(m.card, 12, 148, 416, 58, color_surface_2, 255, 4, 1,
                         color_surface_2);
-        item.title = label(item.root, 14, 9, "Delete game & data", fonts.medium_16,
+        item.title = label(item.root, 14, 8, "Delete game & data", fonts.medium_16,
                            color_danger);
-        item.sub = label(item.root, 14, 32, "Removes the title and its saved data",
-                         fonts.body_13, color_text_dim, 340);
+        item.sub = label(item.root, 14, 29, "Removes the title and its saved data",
+                         fonts.body_16, color_text_dim, 340);
         item.chevron = label(item.root, 0, 0, icons::chevron_right, fonts.icon_16,
                              color_text_mute);
         lv_obj_align(item.chevron, LV_ALIGN_RIGHT_MID, -S(14), 0);
     }
 
-    m.hint = label(m.card, 12, 216, "A SELECT    B CLOSE", fonts.mono_9, color_text_mute);
+    m.hint = label(m.card, 12, 224, "A SELECT    B CLOSE", fonts.mono_16, color_text_mute);
     set_letter_space(m.hint, 1);
 
     lv_obj_add_flag(m.backdrop, LV_OBJ_FLAG_HIDDEN);
@@ -348,30 +348,30 @@ void build_menu(GameMenuWidgets &m, lv_obj_t *parent)
 void build_about(AboutWidgets &a, lv_obj_t *parent)
 {
     a.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
-    a.card = box(a.backdrop, 100, 110, 440, 260, color_surface_2, 255, 8, 1,
+    a.card = box(a.backdrop, 80, 90, 480, 300, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
-    a.eyebrow = label(a.card, 24, 18, "ABOUT", fonts.mono_10, color_text_mute);
-    set_letter_space(a.eyebrow, 2);
-    a.title = label(a.card, 24, 38, "Vita2Native", fonts.semibold_24, color_text);
-    a.body = wrap_label(a.card, 24, 80, 392, 66,
+    a.eyebrow = label(a.card, 24, 18, "ABOUT", fonts.mono_16, color_text_mute);
+    set_letter_space(a.eyebrow, 1);
+    a.title = label(a.card, 24, 42, "Vita2Native", fonts.semibold_24, color_text);
+    a.body = wrap_label(a.card, 24, 84, 432, 56,
                         "A PlayStation Vita compatibility layer for Linux. Vita titles run "
                         "natively on the host CPU - this is not an emulator.",
-                        fonts.body_15, color_text_dim);
+                        fonts.body_16, color_text_dim);
 
-    a.divider = box(a.card, 24, 160, 392, 1, color_border, 255);
+    a.divider = box(a.card, 24, 152, 432, 1, color_border, 255);
 
-    a.project_label = label(a.card, 24, 176, "PROJECT", fonts.mono_9, color_text_mute);
+    a.project_label = label(a.card, 24, 168, "PROJECT", fonts.mono_16, color_text_mute);
     set_letter_space(a.project_label, 1);
-    a.project_value = label(a.card, 0, 176, "vita2native", fonts.mono_10, color_text);
-    lv_obj_align(a.project_value, LV_ALIGN_TOP_RIGHT, -S(24), S(176));
+    a.project_value = label(a.card, 0, 168, "vita2native", fonts.mono_16, color_text);
+    lv_obj_align(a.project_value, LV_ALIGN_TOP_RIGHT, -S(24), S(168));
 
-    a.version_label = label(a.card, 24, 196, "VERSION", fonts.mono_9, color_text_mute);
+    a.version_label = label(a.card, 24, 198, "VERSION", fonts.mono_16, color_text_mute);
     set_letter_space(a.version_label, 1);
-    a.version_value = label(a.card, 0, 196, "0.1 prototype", fonts.mono_10, color_text);
-    lv_obj_align(a.version_value, LV_ALIGN_TOP_RIGHT, -S(24), S(196));
+    a.version_value = label(a.card, 0, 198, "0.1 prototype", fonts.mono_16, color_text);
+    lv_obj_align(a.version_value, LV_ALIGN_TOP_RIGHT, -S(24), S(198));
 
-    a.hint = label(a.card, 0, 0, "B CLOSE", fonts.mono_10, color_text_mute);
+    a.hint = label(a.card, 0, 0, "B CLOSE", fonts.mono_16, color_text_mute);
     set_letter_space(a.hint, 1);
     lv_obj_align(a.hint, LV_ALIGN_BOTTOM_RIGHT, -S(24), -S(18));
 
@@ -381,23 +381,23 @@ void build_about(AboutWidgets &a, lv_obj_t *parent)
 void build_download_modal(DownloadModalWidgets &d, lv_obj_t *parent)
 {
     d.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
-    d.card = box(d.backdrop, 100, 135, 440, 210, color_surface_2, 255, 8, 1,
+    d.card = box(d.backdrop, 80, 130, 480, 210, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
-    d.eyebrow = label(d.card, 24, 18, "DOWNLOADING", fonts.mono_10, color_text_mute);
-    set_letter_space(d.eyebrow, 2);
-    d.title = label(d.card, 24, 38, "", fonts.semibold_22, color_text, 392);
-    d.meta = label(d.card, 24, 68, "", fonts.mono_11, color_text_dim, 392);
+    d.eyebrow = label(d.card, 24, 18, "DOWNLOADING", fonts.mono_16, color_text_mute);
+    set_letter_space(d.eyebrow, 1);
+    d.title = label(d.card, 24, 42, "", fonts.semibold_22, color_text, 432);
+    d.meta = label(d.card, 24, 74, "", fonts.mono_16, color_text_dim, 432);
 
-    d.status = label(d.card, 24, 96, "Downloading from the PlayStation CDN",
-                     fonts.body_14, color_text_dim, 300);
-    d.percent = label(d.card, 0, 96, "0%", fonts.mono_11, color_text);
-    lv_obj_align(d.percent, LV_ALIGN_TOP_RIGHT, -S(24), S(96));
+    d.status = label(d.card, 24, 104, "Downloading from the PlayStation CDN",
+                     fonts.body_16, color_text_dim, 360);
+    d.percent = label(d.card, 0, 104, "0%", fonts.mono_16, color_text);
+    lv_obj_align(d.percent, LV_ALIGN_TOP_RIGHT, -S(24), S(104));
 
-    d.bar_track = box(d.card, 24, 122, 392, 8, 0x27272a, 255, 4);
+    d.bar_track = box(d.card, 24, 132, 432, 8, 0x27272a, 255, 4);
     d.bar_fill = box(d.bar_track, 0, 0, 0, 8, color_accent, 255, 4);
 
-    d.hint = label(d.card, 0, 0, "PLEASE WAIT", fonts.mono_10, color_text_mute);
+    d.hint = label(d.card, 0, 0, "PLEASE WAIT", fonts.mono_16, color_text_mute);
     set_letter_space(d.hint, 1);
     lv_obj_align(d.hint, LV_ALIGN_BOTTOM_RIGHT, -S(24), -S(18));
 
@@ -410,10 +410,10 @@ void build_search_keyboard(SearchKeyboardWidgets &k, lv_obj_t *parent)
     k.card = box(k.backdrop, 16, 80, 608, 340, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
-    k.eyebrow = label(k.card, 20, 16, "SEARCH TITLES", fonts.mono_10, color_text_mute);
-    set_letter_space(k.eyebrow, 2);
-    k.preview_box = box(k.card, 20, 38, 568, 44, color_surface, 255, 6, 1, color_border);
-    k.preview = label(k.preview_box, 14, 13, "Search titles...", fonts.body_16, color_text_mute,
+    k.eyebrow = label(k.card, 20, 16, "SEARCH TITLES", fonts.mono_16, color_text_mute);
+    set_letter_space(k.eyebrow, 1);
+    k.preview_box = box(k.card, 20, 42, 568, 44, color_surface, 255, 6, 1, color_border);
+    k.preview = label(k.preview_box, 14, 12, "Search titles...", fonts.body_16, color_text_mute,
                       540);
 
     static constexpr const char *kRowLabels[4] = {
@@ -426,7 +426,7 @@ void build_search_keyboard(SearchKeyboardWidgets &k, lv_obj_t *parent)
         for (int col = 0; col < 10; ++col) {
             OskKey &key = k.chars[static_cast<size_t>(row)][static_cast<size_t>(col)];
             const char text[2] = { kRowLabels[row][col], '\0' };
-            key.box = box(k.card, 22.0f + col * 57.0f, 96.0f + row * 46.0f, 51, 40,
+            key.box = box(k.card, 22.0f + col * 57.0f, 94.0f + row * 46.0f, 51, 40,
                           color_surface, 255, 4, 1, color_border);
             key.label = centered_label(key.box, text, fonts.medium_16, color_text);
         }
@@ -437,23 +437,24 @@ void build_search_keyboard(SearchKeyboardWidgets &k, lv_obj_t *parent)
     static constexpr float kActionW[4] = { 196.0f, 96.0f, 112.0f, 112.0f };
     for (int col = 0; col < 4; ++col) {
         OskKey &key = k.actions[static_cast<size_t>(col)];
-        key.box = box(k.card, kActionX[col], 288, kActionW[col], 42, color_surface, 255, 4, 1,
+        key.box = box(k.card, kActionX[col], 280, kActionW[col], 42, color_surface, 255, 4, 1,
                       color_border);
-        key.label = centered_label(key.box, kActionLabels[col], fonts.medium_14, color_text);
+        key.label = centered_label(key.box, kActionLabels[col], fonts.medium_16, color_text);
     }
 
     lv_obj_add_flag(k.backdrop, LV_OBJ_FLAG_HIDDEN);
 }
 
 void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
-{    s.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
-    s.card = box(s.backdrop, 80, 60, 480, 360, color_surface_2, 255, 8, 1,
+{
+    s.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
+    s.card = box(s.backdrop, 60, 40, 520, 400, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
-    s.eyebrow = label(s.card, 24, 18, "GAME SETTINGS", fonts.mono_10, color_text_mute);
-    set_letter_space(s.eyebrow, 2);
-    s.title = label(s.card, 24, 38, "", fonts.semibold_22, color_text, 432);
-    s.divider = box(s.card, 24, 72, 432, 1, color_border, 255);
+    s.eyebrow = label(s.card, 24, 18, "GAME SETTINGS", fonts.mono_16, color_text_mute);
+    set_letter_space(s.eyebrow, 1);
+    s.title = label(s.card, 24, 42, "", fonts.semibold_22, color_text, 472);
+    s.divider = box(s.card, 24, 80, 472, 1, color_border, 255);
 
     static constexpr const char *kTitles[GameSettings::count] = {
         "Auto frame skip",
@@ -470,22 +471,22 @@ void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
 
     for (int i = 0; i < GameSettings::count; ++i) {
         SettingRowWidgets &row = s.rows[static_cast<size_t>(i)];
-        row.root = box(s.card, 16, 84.0f + i * 62.0f, 448, 56, color_surface, 255, 5, 1,
+        row.root = box(s.card, 16, 94.0f + i * 66.0f, 488, 58, color_surface, 255, 5, 1,
                        color_border);
-        row.title = label(row.root, 14, 8, kTitles[i], fonts.medium_16, color_text, 330);
-        row.subtitle = label(row.root, 14, 30, kSubtitles[i], fonts.body_13, color_text_dim,
-                             330);
+        row.title = label(row.root, 14, 8, kTitles[i], fonts.medium_16, color_text, 360);
+        row.subtitle = label(row.root, 14, 29, kSubtitles[i], fonts.body_16, color_text_dim,
+                             360);
         if (i == 2) {
-            row.mode_pill = box(row.root, 358, 14, 76, 28, color_surface_3, 255, 4, 1,
+            row.mode_pill = box(row.root, 392, 15, 76, 28, color_surface_3, 255, 4, 1,
                                 color_border_strong);
-            row.mode_label = centered_label(row.mode_pill, "Auto", fonts.mono_10, color_text_dim);
+            row.mode_label = centered_label(row.mode_pill, "Auto", fonts.mono_16, color_text_dim);
         } else {
-            row.switch_track = box(row.root, 386, 15, 48, 26, 0x27272a, 255, 4);
+            row.switch_track = box(row.root, 420, 16, 48, 26, 0x27272a, 255, 4);
             row.switch_thumb = box(row.switch_track, 4, 4, 18, 18, color_text_mute, 255, 3);
         }
     }
 
-    s.hint = label(s.card, 0, 0, "A TOGGLE    B CLOSE", fonts.mono_9, color_text_mute);
+    s.hint = label(s.card, 0, 0, "A TOGGLE    B CLOSE", fonts.mono_16, color_text_mute);
     set_letter_space(s.hint, 1);
     lv_obj_align(s.hint, LV_ALIGN_BOTTOM_RIGHT, -S(24), -S(16));
 
@@ -554,7 +555,7 @@ void sync_toast(const Model &model, uint32_t now)
     if (ui().last_toast != model.toast) {
         set_text(t.label, model.toast);
         lv_point_t size{};
-        lv_text_get_size(&size, model.toast.c_str(), fonts.medium_14, 0, 0, LV_COORD_MAX,
+        lv_text_get_size(&size, model.toast.c_str(), fonts.medium_16, 0, 0, LV_COORD_MAX,
                          LV_TEXT_FLAG_NONE);
         const int32_t width = std::clamp(S(32) + size.x, S(160), S(540));
         lv_obj_set_width(t.root, width);
