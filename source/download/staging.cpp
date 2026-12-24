@@ -8,6 +8,7 @@
 
 #ifdef __linux__
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #ifndef RENAME_NOREPLACE
@@ -22,8 +23,27 @@ namespace v2n
 int move_title_no_replace(const fs::path &from, const fs::path &to)
 {
 #ifdef __linux__
-    return static_cast<int>(syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD,
-                                    to.c_str(), RENAME_NOREPLACE));
+    if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
+                RENAME_NOREPLACE) == 0)
+        return 0;
+
+    /*
+     * The handheld kernels are 4.4 and the ROM partition is exFAT, whose
+     * driver rejects RENAME_NOREPLACE with EINVAL; older kernels may not have
+     * renameat2 at all. Fall back to a checked rename there: refuse an existing
+     * destination, then rename without flags, which these filesystems support.
+     */
+    if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP)
+        return -1;
+
+    struct stat st;
+    if (lstat(to.c_str(), &st) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    if (errno != ENOENT)
+        return -1;
+    return rename(from.c_str(), to.c_str());
 #elif defined(__APPLE__)
     return renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
 #else
@@ -82,7 +102,7 @@ bool finalize_staged_title(const fs::path &stage_dir, const fs::path &games_path
             error_msg_out = "Could not move title. Saved in " + stage_dir.string();
             return false;
         }
-        fprintf(stderr, "Could not move title from %s to %s: %s\n", stage_dir.string().c_str(),
+        fprintf(stderr, "Could not move title from %s to %s: %s\n", outputs[0].string().c_str(),
                 dest.string().c_str(), std::strerror(errno));
         short_status_out = "Move failed";
         error_msg_out = "Could not move title. Saved in " + stage_dir.string();
