@@ -136,6 +136,8 @@ Key key_from_controller(Uint8 button, bool &handled)
         return Key::PageUp;
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
         return Key::PageDown;
+    case SDL_CONTROLLER_BUTTON_START:
+        return Key::Start;
     default:
         handled = false;
         return Key::Accept;
@@ -170,9 +172,11 @@ const char *key_name(Key key)
     case Key::Context:
         return "Context";
     case Key::PageUp:
-        return "PageUp";
+        return "PrevScreen";
     case Key::PageDown:
-        return "PageDown";
+        return "NextScreen";
+    case Key::Start:
+        return "Start";
     }
     return "?";
 }
@@ -200,6 +204,8 @@ const char *controller_button_name(Uint8 button)
         return "L1";
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
         return "R1";
+    case SDL_CONTROLLER_BUTTON_START:
+        return "Start";
     default:
         return "unmapped";
     }
@@ -604,6 +610,10 @@ int run_interactive(const Options &options, char **argv)
 
     bool need_present = true;
     uint64_t seen_revision = 0;
+    int axis_x = 0;
+    int axis_y = 0;
+    int trigger_left = 0;
+    int trigger_right = 0;
     while (!model.quit_requested) {
         const uint32_t now = SDL_GetTicks();
         model.update(now);
@@ -675,6 +685,10 @@ int run_interactive(const Options &options, char **argv)
                     }
                     SDL_GameControllerClose(controller);
                     controller = nullptr;
+                    axis_x = 0;
+                    axis_y = 0;
+                    trigger_left = 0;
+                    trigger_right = 0;
                     for (int i = 0; i < SDL_NumJoysticks(); ++i)
                         open_pad(i);
                 }
@@ -688,26 +702,35 @@ int run_interactive(const Options &options, char **argv)
                                        controller_button_name(event.cbutton.button));
                 break;
             }
-            case SDL_CONTROLLERAXISMOTION:
-                if (event.caxis.axis <= 1) {
-                    static int axis_x = 0;
-                    static int axis_y = 0;
-                    int &previous = event.caxis.axis == 0 ? axis_x : axis_y;
+            case SDL_CONTROLLERAXISMOTION: {
+                const int axis = event.caxis.axis;
+                if (axis <= 1) {
+                    int &previous = axis == 0 ? axis_x : axis_y;
                     const int next = event.caxis.value > 16000 ? 1
                                      : event.caxis.value < -16000 ? -1
                                                                   : 0;
                     if (next && next != previous) {
-                        const Key key = event.caxis.axis == 0
+                        const Key key = axis == 0
                                             ? (next < 0 ? Key::Left : Key::Right)
                                             : (next < 0 ? Key::Up : Key::Down);
                         dispatch_input(model, key, now,
-                                       std::string("controller axis ") +
-                                           std::to_string(event.caxis.axis) +
+                                       std::string("controller axis ") + std::to_string(axis) +
                                            (next < 0 ? " -" : " +"));
+                    }
+                    previous = next;
+                } else if (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+                           axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                    const bool left = axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT;
+                    int &previous = left ? trigger_left : trigger_right;
+                    const int next = event.caxis.value > 16000 ? 1 : 0;
+                    if (next && next != previous) {
+                        dispatch_input(model, left ? Key::PageUp : Key::PageDown, now,
+                                       left ? "controller L2" : "controller R2");
                     }
                     previous = next;
                 }
                 break;
+            }
             default:
                 break;
             }

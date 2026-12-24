@@ -44,6 +44,7 @@ enum class Key {
     Context,
     PageUp,
     PageDown,
+    Start,
 };
 
 enum class DownloadFocus {

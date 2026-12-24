@@ -59,9 +59,6 @@ void build_footer(FooterWidgets &f, lv_obj_t *parent)
 
     f.title = label(f.layer, 72, 18, "VITA2NATIVE", fonts.mono_16, color_text);
     set_letter_space(f.title, 1);
-
-    f.guides = transparent_layer(f.layer, 200, 0, 416, bar_height);
-    flex_row(f.guides, 6, LV_FLEX_ALIGN_END);
 }
 
 void build_splash(SplashWidgets &s, lv_obj_t *parent)
@@ -100,87 +97,6 @@ void build_toast(ToastWidgets &t, lv_obj_t *parent)
     t.root = box(parent, 0, 374, 320, 36, color_surface_2, 255, 6, 1, color_border_strong);
     t.label = label(t.root, 16, 8, "", fonts.medium_16, color_text, 288);
     lv_obj_add_flag(t.root, LV_OBJ_FLAG_HIDDEN);
-}
-
-void rebuild_guides_for(const Model &model)
-{
-    lv_obj_clean(g_ui.footer.guides);
-
-    auto add_guide = [&](std::initializer_list<const char *> keys, const char *action) {
-        lv_obj_t *item = transparent_layer(g_ui.footer.guides, 0, 0, 10, 24);
-        lv_obj_set_size(item, LV_SIZE_CONTENT, S(24));
-        flex_row(item, 4);
-        for (const char *key : keys)
-            make_keycap(item, key);
-        lv_obj_t *text = label(item, 0, 0, action, fonts.mono_16, color_text_mute);
-        set_letter_space(text, 0);
-    };
-
-    if (model.search_keyboard_open) {
-        add_guide({ "←", "→", "↑", "↓" }, "MOVE");
-        add_guide({ "A" }, "TYPE");
-        add_guide({ "B" }, "CLOSE");
-        return;
-    }
-    if (model.modal == Modal::Downloading) {
-        if (model.download_done || model.download_failed || model.download_cancelled)
-            add_guide({ "A" }, "CLOSE");
-        else if (model.download_cancelling)
-            add_guide({}, "PLEASE WAIT");
-        else
-            add_guide({ "B" }, "CANCEL");
-        return;
-    }
-    if (model.modal == Modal::Settings) {
-        add_guide({ "A" }, "TOGGLE");
-        add_guide({ "←", "→" }, "VALUE");
-        add_guide({ "B" }, "CLOSE");
-        return;
-    }
-    if (model.modal == Modal::Quit || model.modal == Modal::DeleteGame) {
-        add_guide({ "A" }, "CONFIRM");
-        add_guide({ "B" }, "CANCEL");
-        return;
-    }
-    if (model.modal == Modal::GameMenu) {
-        add_guide({ "A" }, "SELECT");
-        add_guide({ "B" }, "CLOSE");
-        return;
-    }
-    if (model.modal == Modal::About) {
-        add_guide({ "B" }, "CLOSE");
-        return;
-    }
-
-    switch (model.screen) {
-    case Screen::Home:
-        if (model.games.empty()) {
-            add_guide({ "B" }, "EXIT");
-        } else {
-            add_guide({ "A" }, "PLAY");
-            add_guide({ "X" }, "OPTIONS");
-            add_guide({ "B" }, "EXIT");
-        }
-        break;
-    case Screen::Download:
-        if (model.download_focus == DownloadFocus::List) {
-            add_guide({ "A" }, "INSTALL");
-            add_guide({ "X" }, "REFRESH");
-        } else if (model.download_focus == DownloadFocus::Search) {
-            add_guide({ "A" }, "KEYBOARD");
-        } else if (model.download_focus == DownloadFocus::Region) {
-            add_guide({ "A" }, "CHANGE");
-        } else {
-            add_guide({ "A" }, "SYNC");
-        }
-        add_guide({ "B" }, "BACK");
-        break;
-    case Screen::Options:
-        add_guide({ "A" }, "TOGGLE");
-        add_guide({ "B" }, "BACK");
-        break;
-    }
-    add_guide({ "←", "→" }, "SCREENS");
 }
 
 void sync_splash(const Model &model, uint32_t now)
@@ -305,23 +221,6 @@ void sync_footer(const Model &model, uint32_t)
     else if (model.screen == Screen::Options)
         title = "OPTIONS";
     set_text(g_ui.footer.title, title);
-
-    std::string key = std::to_string(static_cast<int>(model.screen)) + ":" +
-                      std::to_string(static_cast<int>(model.modal)) + ":" +
-                      (model.games.empty() ? "0" : "1") + ":" +
-                      std::to_string(static_cast<int>(model.download_focus)) + ":" +
-                      (model.download_query.empty() ? "0" : "1") + ":" +
-                      (model.search_keyboard_open ? "1" : "0") + ":" +
-                      (model.modal == Modal::Downloading
-                           ? ((model.download_done || model.download_failed ||
-                               model.download_cancelled)
-                                  ? "2"
-                                  : (model.download_cancelling ? "1" : "0"))
-                           : "0");
-    if (key != g_ui.last_guide_key) {
-        rebuild_guides_for(model);
-        g_ui.last_guide_key = std::move(key);
-    }
 }
 
 void sync(const Model &model)

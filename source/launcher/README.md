@@ -91,16 +91,21 @@ loader as environment flags. Deleting a game removes its directory and
 | Input | Keyboard | Controller |
 | --- | --- | --- |
 | Move in a list | Up, Down | d-pad up/down, left stick |
-| Previous / next screen | Left, Right | d-pad left/right, left stick |
-| Fast scroll | PageUp, PageDown, Q, E | L1, R1 |
+| Fast scroll | Left, Right | d-pad left/right, left stick |
+| Previous / next screen | PageUp, Q, [ / PageDown, E, ] | L1, L2 / R1, R2 |
 | Accept | Enter, Space | A |
 | Back | Escape, Backspace | B |
 | Game menu | X, Tab | X / Y |
+| Jump List / Search | — | Start |
 | Search text | type on the keyboard | A opens the on-screen keyboard |
 
 B returns to home from Download and Options; on home it opens the quit
 confirmation. While a download is active, B cancels it (or lets an in-progress
-extraction finish). L2 and R2 are unused.
+extraction finish).
+
+L1/L2 and R1/R2 move to the previous/next screen from any main screen. D-pad
+left/right (and the keyboard arrows) fast-scroll the focused list. On Download,
+Start jumps between the list and the search field.
 
 On Download, Up from the first list row moves focus to Sync; Up again moves to
 Region, then Search. Down reverses the order and ends on the list. A on Search

@@ -84,7 +84,6 @@ struct FooterWidgets {
     lv_obj_t *line = nullptr;
     lv_obj_t *mark = nullptr;
     lv_obj_t *title = nullptr;
-    lv_obj_t *guides = nullptr;
 };
 
 struct SplashWidgets {
@@ -218,7 +217,6 @@ struct Ui {
     Modal last_confirm_kind = Modal::None;
 
     std::string last_toast;
-    std::string last_guide_key;
 
     int content_shift = 0;
 };
@@ -234,7 +232,6 @@ void build_download_modal(DownloadModalWidgets &widgets, lv_obj_t *parent);
 void build_settings_modal(SettingsModalWidgets &widgets, lv_obj_t *parent);
 void build_search_keyboard(SearchKeyboardWidgets &widgets, lv_obj_t *parent);
 void sync_footer(const Model &model, uint32_t now);
-void rebuild_guides(const Model &model);
 void sync_home(const Model &model, uint32_t now);
 void sync_download(const Model &model, uint32_t now);
 void sync_options(const Model &model, uint32_t now);

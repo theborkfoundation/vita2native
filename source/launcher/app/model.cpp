@@ -432,6 +432,12 @@ void Model::activate_osk_key()
 void Model::handle_search_keyboard(Key key, uint32_t)
 {
     const int row_length = osk_row == 4 ? 4 : 10;
+    if (key == Key::Start) {
+        close_search_keyboard();
+        download_focus = DownloadFocus::List;
+        touch();
+        return;
+    }
     if (key == Key::Back) {
         close_search_keyboard();
         return;
@@ -860,12 +866,18 @@ void Model::handle(Key key, uint32_t now)
         return;
     }
 
-    if (key == Key::Left) {
+    if (key == Key::PageUp) {
         select_screen(-1, now);
         return;
     }
-    if (key == Key::Right) {
+    if (key == Key::PageDown) {
         select_screen(1, now);
+        return;
+    }
+    if (key == Key::Start && screen == Screen::Download) {
+        download_focus = download_focus == DownloadFocus::Search ? DownloadFocus::List
+                                                                  : DownloadFocus::Search;
+        touch();
         return;
     }
 
@@ -875,9 +887,9 @@ void Model::handle(Key key, uint32_t now)
             move_home(-1);
         else if (key == Key::Down)
             move_home(1);
-        else if (key == Key::PageUp)
+        else if (key == Key::Left)
             move_home(-home_visible_rows);
-        else if (key == Key::PageDown)
+        else if (key == Key::Right)
             move_home(home_visible_rows);
         else if (key == Key::Accept) {
             if (const Game *game = game_at(home_index)) {
@@ -904,12 +916,12 @@ void Model::handle(Key key, uint32_t now)
         break;
 
     case Screen::Download:
-        if (key == Key::PageUp) {
+        if (key == Key::Left) {
             if (download_focus == DownloadFocus::List)
                 move_download(-download_visible_rows);
             return;
         }
-        if (key == Key::PageDown) {
+        if (key == Key::Right) {
             if (download_focus == DownloadFocus::List)
                 move_download(download_visible_rows);
             return;
@@ -992,10 +1004,10 @@ void Model::handle(Key key, uint32_t now)
         } else if (key == Key::Down) {
             options_index = std::min(1, options_index + 1);
             touch();
-        } else if (key == Key::PageUp) {
+        } else if (key == Key::Left) {
             options_index = 0;
             touch();
-        } else if (key == Key::PageDown) {
+        } else if (key == Key::Right) {
             options_index = 1;
             touch();
         } else if (key == Key::Accept) {
