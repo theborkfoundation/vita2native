@@ -60,6 +60,45 @@ std::vector<std::string> split_lines(const std::string &text)
     return out;
 }
 
+bool write_toml_atomic(const fs::path &toml_path, const toml::table &root,
+                       std::string &error_out)
+{
+    std::ostringstream stream;
+    stream << root << "\n";
+    const std::string text = stream.str();
+
+    static std::atomic<uint64_t> sequence{ 0 };
+    const fs::path tmp_path =
+        toml_path.parent_path() /
+        ("v2n.toml.tmp." + std::to_string(static_cast<long>(getpid())) + "." +
+         std::to_string(sequence.fetch_add(1)));
+    {
+        std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error_out = "Could not open v2n.toml for writing.";
+            return false;
+        }
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        out.flush();
+        if (!out) {
+            error_out = "Could not write v2n.toml.";
+            out.close();
+            std::error_code ignore;
+            fs::remove(tmp_path, ignore);
+            return false;
+        }
+    }
+    std::error_code ec;
+    fs::rename(tmp_path, toml_path, ec);
+    if (ec) {
+        error_out = "Could not save v2n.toml: " + ec.message();
+        std::error_code ignore;
+        fs::remove(tmp_path, ignore);
+        return false;
+    }
+    return true;
+}
+
 template <typename Event> class BoundedQueue
 {
   public:
@@ -296,12 +335,17 @@ struct WebService::Impl {
             return false;
         }
         const fs::path toml_path = game_dir / "v2n.toml";
+        if (fs::exists(toml_path, ec) && !fs::is_regular_file(toml_path, ec)) {
+            error_out = "v2n.toml is not a regular file.";
+            return false;
+        }
         toml::table root;
         if (fs::is_regular_file(toml_path, ec)) {
             try {
                 root = toml::parse_file(toml_path.string());
-            } catch (...) {
-                root = toml::table{};
+            } catch (const std::exception &error) {
+                error_out = std::string("Could not parse v2n.toml: ") + error.what();
+                return false;
             }
         }
         if (!root.contains("meta") || !root["meta"].is_table())
@@ -311,6 +355,15 @@ struct WebService::Impl {
         auto &meta = *root["meta"].as_table();
         auto &media = *root["media"].as_table();
 
+        /* Older files may carry metadata at the top level or under [game];
+           the reader prefers those over [meta]/[media], so clear them when an
+           edit replaces or removes a field. */
+        auto erase_legacy = [&](const char *key) {
+            root.erase(key);
+            if (auto *game_table = root.get_as<toml::table>("game"))
+                game_table->erase(key);
+        };
+
         auto set_string = [&](const char *key) {
             const auto it = form.fields.find(key);
             if (it == form.fields.end())
@@ -319,6 +372,7 @@ struct WebService::Impl {
                 meta.erase(key);
             else
                 meta.insert_or_assign(key, it->second);
+            erase_legacy(key);
         };
         set_string("name");
         set_string("description");
@@ -326,38 +380,69 @@ struct WebService::Impl {
         set_string("rating");
 
         const fs::path media_dir = game_dir / "v2n-media";
+        auto erase_media_key = [&](const char *key) {
+            media.erase(key);
+            erase_legacy(key);
+        };
         auto save_single_asset = [&](const char *field, const char *remove_field,
-                                     const char *toml_key, const char *base_name) {
+                                     const char *toml_key, const char *alias_key,
+                                     const char *base_name) -> bool {
             if (auto remove = form.fields.find(remove_field);
                 remove != form.fields.end() && remove->second == "1") {
-                media.erase(toml_key);
-                return;
+                erase_media_key(toml_key);
+                if (alias_key)
+                    erase_media_key(alias_key);
+                return true;
             }
             const auto fit = form.files.find(field);
             if (fit == form.files.end() || fit->second.empty())
-                return;
-            fs::create_directories(media_dir, ec);
+                return true;
+            std::error_code media_ec;
+            fs::create_directories(media_dir, media_ec);
+            if (media_ec) {
+                error_out = "Could not create media directory.";
+                return false;
+            }
             const auto &upload = fit->second.front();
             const std::string ext = upload.path.extension().string();
             const fs::path dest = media_dir / (std::string(base_name) + ext);
-            fs::copy_file(upload.path, dest, fs::copy_options::overwrite_existing, ec);
-            if (!ec)
-                media.insert_or_assign(toml_key,
-                                       std::string("v2n-media/") + dest.filename().string());
+            fs::copy_file(upload.path, dest, fs::copy_options::overwrite_existing, media_ec);
+            if (media_ec) {
+                error_out = "Could not save uploaded media.";
+                return false;
+            }
+            erase_media_key(toml_key);
+            if (alias_key)
+                erase_media_key(alias_key);
+            media.insert_or_assign(toml_key,
+                                   std::string("v2n-media/") + dest.filename().string());
+            return true;
         };
-        save_single_asset("art", "removeArt", "art", "art");
-        save_single_asset("icon", "removeIcon", "icon", "icon");
-        media.erase("boxart");
+        if (!save_single_asset("art", "removeArt", "art", "hero", "art") ||
+            !save_single_asset("icon", "removeIcon", "icon", "boxart", "icon"))
+            return false;
 
         std::vector<std::string> shots;
-        if (const auto *array = media["screenshots"].as_array()) {
-            for (const auto &item : *array) {
-                if (auto value = item.value<std::string>())
-                    shots.push_back(*value);
+        auto append_shots = [&](const toml::node *node) {
+            if (!node)
+                return;
+            if (const auto *array = node->as_array()) {
+                for (const auto &item : *array) {
+                    if (auto value = item.value<std::string>())
+                        shots.push_back(*value);
+                }
+            } else if (auto value = node->value<std::string>()) {
+                shots.push_back(*value);
             }
-        } else if (auto value = media["screenshots"].value<std::string>()) {
-            shots.push_back(*value);
+        };
+        const toml::node *shots_node = root.get("screenshots");
+        if (!shots_node)
+            shots_node = media.get("screenshots");
+        if (!shots_node) {
+            if (const auto *game_table = root.get_as<toml::table>("game"))
+                shots_node = game_table->get("screenshots");
         }
+        append_shots(shots_node);
 
         if (auto remove = form.fields.find("removeScreenshots");
             remove != form.fields.end()) {
@@ -372,20 +457,33 @@ struct WebService::Impl {
         }
 
         if (auto files = form.files.find("screenshots"); files != form.files.end()) {
-            fs::create_directories(media_dir, ec);
+            std::error_code media_ec;
+            fs::create_directories(media_dir, media_ec);
+            if (media_ec) {
+                error_out = "Could not create media directory.";
+                return false;
+            }
             size_t index = 1;
             for (const auto &upload : files->second) {
                 const std::string ext = upload.path.extension().string();
                 fs::path dest;
-                do {
+                for (;;) {
                     dest = media_dir / ("screenshot-" + std::to_string(index++) + ext);
-                } while (fs::exists(dest, ec));
-                fs::copy_file(upload.path, dest, fs::copy_options::overwrite_existing, ec);
-                if (!ec)
-                    shots.push_back(std::string("v2n-media/") + dest.filename().string());
+                    std::error_code exists_ec;
+                    if (!fs::exists(dest, exists_ec) || exists_ec)
+                        break;
+                }
+                media_ec.clear();
+                fs::copy_file(upload.path, dest, fs::copy_options::overwrite_existing, media_ec);
+                if (media_ec) {
+                    error_out = "Could not save uploaded screenshot.";
+                    return false;
+                }
+                shots.push_back(std::string("v2n-media/") + dest.filename().string());
             }
         }
 
+        erase_legacy("screenshots");
         if (shots.empty()) {
             media.erase("screenshots");
         } else {
@@ -395,16 +493,8 @@ struct WebService::Impl {
             media.insert_or_assign("screenshots", std::move(array));
         }
 
-        std::ostringstream stream;
-        stream << root << "\n";
-        std::ofstream out(toml_path, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            error_out = "Could not write v2n.toml.";
+        if (!write_toml_atomic(toml_path, root, error_out))
             return false;
-        }
-        const std::string text = stream.str();
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        out.close();
 
         std::lock_guard<std::mutex> lock(mutex);
         games_changed = true;

@@ -102,7 +102,7 @@ void Model::load_demo()
         games.push_back(std::move(game));
     }
     ++games_revision;
-    home_index = std::min(home_index, static_cast<int>(games.size()) - 1);
+    home_index = games.empty() ? 0 : std::min(home_index, static_cast<int>(games.size()) - 1);
 
     catalog.clear();
     nps_catalog.clear();
@@ -157,6 +157,22 @@ void Model::load_games(const std::filesystem::path &games_dir)
     ++games_revision;
     home_index = 0;
     home_scroll = 0;
+    /* Keep catalog badges in sync when titles arrive or disappear through
+       the Web UI, a launcher delete or a finished install. */
+    bool catalog_changed = false;
+    for (CatalogItem &item : catalog) {
+        if (item.state == CatalogItem::State::Installing)
+            continue;
+        const CatalogItem::State next = is_game_installed(item.title_id)
+                                            ? CatalogItem::State::Installed
+                                            : CatalogItem::State::Available;
+        if (item.state != next) {
+            item.state = next;
+            catalog_changed = true;
+        }
+    }
+    if (catalog_changed)
+        ++catalog_revision;
     touch();
 }
 
@@ -428,7 +444,7 @@ void Model::handle_search_keyboard(Key key, uint32_t)
         touch();
     } else if (key == Key::Up) {
         if (osk_row == 4) {
-            static constexpr int kMapUp[4] = { 1, 4, 7, 9 };
+            static constexpr int kMapUp[4] = { 1, 4, 6, 8 };
             osk_col = kMapUp[std::clamp(osk_col, 0, 3)];
             osk_row = 3;
         } else if (osk_row > 0) {
@@ -728,6 +744,8 @@ void Model::handle(Key key, uint32_t now)
         if (key == Key::Accept || key == Key::Back || key == Key::Context) {
             splash = false;
             entered_at = now;
+            if (screen == Screen::Download && !catalog_loaded)
+                start_catalog_load(false);
             touch();
         }
         return;

@@ -102,6 +102,7 @@ const App = {
         serverBusy.value = Boolean(data.busy);
         history.value = data.history || [];
 
+        let refreshGames = false;
         if (trackingImport.value) {
           const latest = history.value[0];
           if (serverBusy.value) {
@@ -118,11 +119,12 @@ const App = {
             } else {
               importError.value = false;
               importNote.value = '';
+              refreshGames = true;
             }
           }
         }
 
-        if (wasBusy && !serverBusy.value) {
+        if ((wasBusy && !serverBusy.value) || refreshGames) {
           fetchGames();
         }
       } catch (_) {}
@@ -614,7 +616,7 @@ const App = {
         <div class="w-full max-w-md rounded-xl border border-[#262626] bg-[#0A0A0A] p-6">
           <h2 class="text-base font-semibold text-white">Delete {{ deletingGame.name }}?</h2>
           <p class="mt-2 text-xs leading-relaxed text-[#888888]">
-            Removes <code class="font-mono text-[#EDEDED]">games/{{ deletingGame.titleId }}</code>. Save files remain untouched.
+            Removes <code class="font-mono text-[#EDEDED]">games/{{ deletingGame.titleId }}</code> and its saved data.
           </p>
           <p v-if="deleteError" class="mt-2 text-xs text-red-400">{{ deleteError }}</p>
           <div class="mt-5 flex justify-end gap-2">

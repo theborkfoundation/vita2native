@@ -171,8 +171,18 @@ const lv_image_dsc_t *game_art(const Game &game, int target_w, int target_h)
         return nullptr;
 
     const std::string path = game.icon_path.string();
-    const std::string key =
+    std::string key =
         "path:" + path + ":" + std::to_string(target_w) + "x" + std::to_string(target_h);
+    std::error_code ec;
+    const auto mtime = std::filesystem::last_write_time(game.icon_path, ec);
+    if (!ec) {
+        key += ":";
+        key += std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
+        ec.clear();
+        const auto file_size = std::filesystem::file_size(game.icon_path, ec);
+        if (!ec)
+            key += ":" + std::to_string(file_size);
+    }
     auto cached = cache.find(key);
     if (cached != cache.end())
         return &cached->second->dsc;

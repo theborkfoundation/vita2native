@@ -460,7 +460,7 @@ int run_screenshots(const Options &options)
         Model model = make_model(config, true, SDL_GetTicks());
         model.splash = false;
         model.screen = Screen::Download;
-        model.download_query = "gravity";
+        model.download_query = "stardust";
         model.rebuild_filter();
         model.download_index = 0;
         model.download_focus = launcher::next::DownloadFocus::Search;
@@ -470,7 +470,7 @@ int run_screenshots(const Options &options)
         Model model = make_model(config, true, SDL_GetTicks());
         model.splash = false;
         model.screen = Screen::Download;
-        model.download_query = "gravity";
+        model.download_query = "stardust";
         model.rebuild_filter();
         model.download_index = 0;
         model.download_focus = launcher::next::DownloadFocus::Search;

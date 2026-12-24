@@ -35,18 +35,15 @@ void update_row_art(HomeRow &row, const Game &game, int size)
 {
     const lv_image_dsc_t *art = game_art(game, S(static_cast<float>(size)),
                                          S(static_cast<float>(size)));
-    if (row.art == art)
-        return;
-    row.art = art;
-    if (art) {
-        lv_image_set_src(row.icon, art);
-        set_visible(row.icon, true);
-        set_visible(row.fallback, false);
-    } else {
-        set_visible(row.icon, false);
-        set_text(row.fallback, initials(game.name));
-        set_visible(row.fallback, true);
+    if (row.art != art) {
+        row.art = art;
+        if (art)
+            lv_image_set_src(row.icon, art);
+        set_visible(row.icon, art != nullptr);
+        set_visible(row.fallback, art == nullptr);
     }
+    if (!art)
+        set_text(row.fallback, initials(game.name));
 }
 
 void sync_row(const Model &model, int index)

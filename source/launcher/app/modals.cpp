@@ -118,16 +118,13 @@ void sync_menu(const Model &model, float progress)
         const lv_image_dsc_t *art = game_art(game, S(40), S(40));
         if (m.art != art) {
             m.art = art;
-            if (art) {
+            if (art)
                 lv_image_set_src(m.icon, art);
-                set_visible(m.icon, true);
-                set_visible(m.fallback, false);
-            } else {
-                set_visible(m.icon, false);
-                set_text(m.fallback, initials(game.name));
-                set_visible(m.fallback, true);
-            }
+            set_visible(m.icon, art != nullptr);
+            set_visible(m.fallback, art == nullptr);
         }
+        if (!art)
+            set_text(m.fallback, initials(game.name));
     }
 
     for (int i = 0; i < 2; ++i) {
@@ -529,7 +526,8 @@ void sync_modals(const Model &model, uint32_t now)
 void sync_toast(const Model &model, uint32_t now)
 {
     ToastWidgets &t = ui().toast;
-    if (model.toast.empty() || model.modal != Modal::None || model.search_keyboard_open) {
+    if (model.toast.empty() || model.search_keyboard_open ||
+        (model.modal != Modal::None && model.modal != Modal::Settings)) {
         set_visible(t.root, false);
         ui().last_toast.clear();
         return;
@@ -538,6 +536,10 @@ void sync_toast(const Model &model, uint32_t now)
     const uint32_t elapsed = now - model.toast_at;
     constexpr uint32_t duration = 2800;
     constexpr uint32_t fade = 180;
+    if (elapsed >= duration) {
+        set_visible(t.root, false);
+        return;
+    }
     float alpha = 1.0f;
     if (elapsed < fade)
         alpha = static_cast<float>(elapsed) / fade;

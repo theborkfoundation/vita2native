@@ -296,20 +296,25 @@ std::string read_sfo_title(const fs::path &sfo_path)
     const uint32_t keys_offset = u32le(8);
     const uint32_t values_offset = u32le(12);
     const uint32_t count = u32le(16);
+    const size_t file_size = static_cast<size_t>(size);
+    const size_t max_entries = (file_size - 20) / 16;
+    const size_t entries = std::min<size_t>(count, max_entries);
     std::string title, stitle;
 
-    for (uint32_t i = 0; i < count && 20 + i * 16 + 16 <= static_cast<uint32_t>(size); ++i) {
+    for (size_t i = 0; i < entries; ++i) {
         const size_t e = 20 + i * 16;
-        const uint32_t key_off = keys_offset + u16le(e);
-        const uint32_t val_off = values_offset + u32le(e + 12);
-        if (key_off >= static_cast<uint32_t>(size) || val_off >= static_cast<uint32_t>(size))
+        const uint64_t key_off = static_cast<uint64_t>(keys_offset) + u16le(e);
+        const uint64_t val_off = static_cast<uint64_t>(values_offset) + u32le(e + 12);
+        if (key_off >= file_size || val_off >= file_size)
             continue;
-        const char *key = reinterpret_cast<const char *>(&buf[key_off]);
-        const size_t key_max = static_cast<size_t>(size) - key_off;
-        const size_t val_max = static_cast<size_t>(size) - val_off;
+        const size_t key_index = static_cast<size_t>(key_off);
+        const size_t val_index = static_cast<size_t>(val_off);
+        const char *key = reinterpret_cast<const char *>(&buf[key_index]);
+        const size_t key_max = file_size - key_index;
+        const size_t val_max = file_size - val_index;
         if (!std::memchr(key, '\0', key_max))
             continue;
-        const char *val = reinterpret_cast<const char *>(&buf[val_off]);
+        const char *val = reinterpret_cast<const char *>(&buf[val_index]);
         const void *val_nul = std::memchr(val, '\0', val_max);
         const size_t val_len =
             val_nul ? static_cast<const char *>(val_nul) - val : val_max;

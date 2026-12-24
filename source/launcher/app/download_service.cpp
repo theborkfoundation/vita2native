@@ -137,13 +137,21 @@ void DownloadService::start_catalog(bool force_refresh)
     options.cache_path = impl.cache_path;
     options.force_refresh = force_refresh;
 
-    impl.catalog_thread = std::thread([&impl, options] {
+    try {
+        impl.catalog_thread = std::thread([&impl, options] {
+            CatalogUpdate update;
+            v2n::CatalogFetchResult result;
+            update.ok = v2n::fetch_catalog(options, update.entries, result, &impl.catalog_cancel);
+            update.error = result.error;
+            impl.catalog_queue.send(std::move(update));
+        });
+    } catch (const std::exception &error) {
+        impl.catalog_running = false;
         CatalogUpdate update;
-        v2n::CatalogFetchResult result;
-        update.ok = v2n::fetch_catalog(options, update.entries, result, &impl.catalog_cancel);
-        update.error = result.error;
+        update.ok = false;
+        update.error = std::string("Could not start catalog worker: ") + error.what();
         impl.catalog_queue.send(std::move(update));
-    });
+    }
 }
 
 bool DownloadService::poll_catalog(CatalogUpdate &update)
@@ -191,38 +199,48 @@ bool DownloadService::start_install(const v2n::NpsEntry &entry, std::string &err
     impl.extracting.store(false);
 
     const fs::path games_path = impl.games_path;
-    impl.install_thread = std::thread([&impl, entry, games_path, work_dir] {
-        v2n::InstallRequest request;
-        request.entry = entry;
-        request.out_dir = games_path;
-        request.work_dir = work_dir;
+    try {
+        impl.install_thread = std::thread([&impl, entry, games_path, work_dir] {
+            v2n::InstallRequest request;
+            request.entry = entry;
+            request.out_dir = games_path;
+            request.work_dir = work_dir;
 
-        const v2n::InstallOutcome outcome = v2n::download_and_install(
-            request,
-            [&impl](const v2n::InstallProgress &progress) {
-                if (progress.stage == v2n::InstallStage::Extracting ||
-                    progress.stage == v2n::InstallStage::Finalizing)
-                    impl.extracting.store(true);
-                InstallUpdate update;
-                update.text = progress.text;
-                update.fraction = progress.fraction;
-                impl.install_queue.send(std::move(update));
-            },
-            &impl.install_cancel);
+            const v2n::InstallOutcome outcome = v2n::download_and_install(
+                request,
+                [&impl](const v2n::InstallProgress &progress) {
+                    if (progress.stage == v2n::InstallStage::Extracting ||
+                        progress.stage == v2n::InstallStage::Finalizing)
+                        impl.extracting.store(true);
+                    InstallUpdate update;
+                    update.text = progress.text;
+                    update.fraction = progress.fraction;
+                    impl.install_queue.send(std::move(update));
+                },
+                &impl.install_cancel);
 
+            impl.extracting.store(false);
+            InstallUpdate final;
+            final.finished = true;
+            final.ok = outcome.result == v2n::InstallResult::Ok;
+            final.cancelled = outcome.result == v2n::InstallResult::Cancelled;
+            final.error = outcome.error;
+            final.text = final.ok ? "Installed"
+                                  : (outcome.error.empty() ? "Download failed." : outcome.error);
+            if (final.ok || !outcome.artifacts_left) {
+                std::error_code ec;
+                fs::remove_all(work_dir, ec);
+            }
+            impl.install_queue.send(std::move(final));
+        });
+    } catch (const std::exception &error) {
+        impl.install_running = false;
         impl.extracting.store(false);
-        InstallUpdate final;
-        final.finished = true;
-        final.ok = outcome.result == v2n::InstallResult::Ok;
-        final.cancelled = outcome.result == v2n::InstallResult::Cancelled;
-        final.error = outcome.error;
-        final.text = final.ok ? "Installed" : (outcome.error.empty() ? "Download failed." : outcome.error);
-        if (final.ok || !outcome.artifacts_left) {
-            std::error_code ec;
-            fs::remove_all(work_dir, ec);
-        }
-        impl.install_queue.send(std::move(final));
-    });
+        std::error_code ec;
+        fs::remove_all(work_dir, ec);
+        error_out = std::string("Could not start install worker: ") + error.what();
+        return false;
+    }
     return true;
 }
 
