@@ -2926,16 +2926,6 @@ static void gxm_arena_init(GxmBufferArena *arena, GLenum target, uint32_t initia
     g_gl->glBufferData(target, (GLsizeiptr)arena->capacity, NULL, GL_STREAM_DRAW);
 }
 
-static void gxm_arena_orphan(GxmBufferArena *arena, GLenum target)
-{
-    if (!arena->buffer)
-        return;
-
-    g_gl->glBindBuffer(target, arena->buffer);
-    g_gl->glBufferData(target, (GLsizeiptr)arena->capacity, NULL, GL_STREAM_DRAW);
-    arena->used = 0;
-}
-
 /*
  * Makes room for `size` more bytes. Growing discards the arena's contents, so
  * callers must flush the pending draw batch before calling this.
@@ -3014,20 +3004,22 @@ static void gxm_arena_commit(GxmBufferArena *arena, GLenum target, uint32_t star
 }
 
 /*
- * A batch only appends above the previous end, and sceGxmBeginScene already
- * orphaned this arena for the frame, so the storage it writes into is not read
- * by any queued draw: the orphan that gxm_arena_commit does per batch would
- * allocate the same thing again. Used for the stream and index arenas, which
- * are reset by the scene rather than by the batch.
+ * Stream and index data live in freshly orphaned storage for each batch. A
+ * scene is uploaded one batch at a time, and writing into a buffer queued
+ * draws still reference makes glDrawElements stall on the Mali vendor blob:
+ * every draw waited milliseconds for an earlier glBufferSubData to finish.
+ * Orphaning first keeps the previous storage for queued draws and lets the
+ * CPU run ahead; each batch is reset to offset zero so only its own data is
+ * copied.
  */
-static void gxm_arena_commit_append(GxmBufferArena *arena, GLenum target, uint32_t start,
-                                    uint32_t end)
+static void gxm_arena_commit_batch(GxmBufferArena *arena, GLenum target, uint32_t end)
 {
-    if (!arena->buffer || !arena->stage || end <= start || end > arena->stage_capacity)
+    if (!arena->buffer || !arena->stage || end == 0 || end > arena->stage_capacity)
         return;
 
     g_gl->glBindBuffer(target, arena->buffer);
-    g_gl->glBufferSubData(target, (GLintptr)start, (GLsizeiptr)(end - start), arena->stage + start);
+    g_gl->glBufferData(target, (GLsizeiptr)end, NULL, GL_STREAM_DRAW);
+    g_gl->glBufferSubData(target, 0, (GLsizeiptr)end, arena->stage);
 }
 
 static uint32_t gxm_arena_upload(GxmBufferArena *arena, GLenum target, const void *data,
@@ -6130,11 +6122,12 @@ EXPORT(SceGxm, 0x8734FF4E, int, sceGxmBeginScene, SceGxmContext *context, unsign
                                             GL_RENDERBUFFER, rt->msaa_depth);
         }
 
-        /* The GPU is idle here (the previous frame ended with a finish), so
-           orphaning the upload arenas once per frame is cheap. */
+        /* Each batch uploads into freshly orphaned storage, so a scene only
+           needs its CPU-side arena offsets reset. The previous frame may still
+           be queued when presentation overlaps its draws. */
         for (unsigned int i = 0; i < SCE_GXM_MAX_VERTEX_STREAMS; i++)
-            gxm_arena_orphan(&context->stream_arena[i], GL_ARRAY_BUFFER);
-        gxm_arena_orphan(&context->index_arena, GL_ELEMENT_ARRAY_BUFFER);
+            context->stream_arena[i].used = 0;
+        context->index_arena.used = 0;
         context->batch.active = false;
 
         g_gl->glBindFramebuffer(GL_FRAMEBUFFER, draw_fbo);
@@ -8889,12 +8882,12 @@ static void gxm_batch_flush(SceGxmContext *context)
             for (unsigned int i = 0; i < vp->streamCount && i < SCE_GXM_MAX_VERTEX_STREAMS; i++) {
                 if (!vp->streams[i].stride)
                     continue;
-                gxm_arena_commit_append(&context->stream_arena[i], GL_ARRAY_BUFFER,
-                                        batch->stream_start[i], context->stream_arena[i].used);
+                gxm_arena_commit_batch(&context->stream_arena[i], GL_ARRAY_BUFFER,
+                                       context->stream_arena[i].used);
             }
         }
-        gxm_arena_commit_append(&context->index_arena, GL_ELEMENT_ARRAY_BUFFER,
-                                batch->index_start, context->index_arena.used);
+        gxm_arena_commit_batch(&context->index_arena, GL_ELEMENT_ARRAY_BUFFER,
+                               context->index_arena.used);
         if (batch->draw_uniforms && batch->vertex_program &&
             batch->vertex_program->draw_uniform_location >= 0) {
             gxm_arena_commit(&context->draw_uniform_arena, GL_UNIFORM_BUFFER, 0,
@@ -9078,6 +9071,9 @@ static void gxm_batch_flush(SceGxmContext *context)
     }
 
     g_profile_flush_ns += gxm_time_ns() - started;
+    for (unsigned int i = 0; i < SCE_GXM_MAX_VERTEX_STREAMS; i++)
+        context->stream_arena[i].used = 0;
+    context->index_arena.used = 0;
     batch->active = false;
     gxm_batch_trace_upload();
 }
