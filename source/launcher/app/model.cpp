@@ -57,12 +57,12 @@ struct DemoGame {
 };
 
 constexpr DemoGame kDemoGames[] = {
-    { "PCSB00330", "Gravity Rush", 1449551462ull, 0 },
-    { "PCSA00052", "Tearaway", 1090519040ull, 1 },
-    { "PCSA00029", "WipEout 2048", 1120000000ull, 2 },
-    { "PCSE01177", "Iconoclasts", 512000000ull, 3 },
-    { "PCSE01041", "Shakedown: Hawaii", 986000000ull, -1 },
-    { "PCSB00700", "Papers, Please", 214000000ull, -1 },
+    { "PCSB00330", "Stardust Drift", 1449551462ull, 0 },
+    { "PCSA00052", "Lantern Fox", 1090519040ull, 1 },
+    { "PCSA00029", "Neon Apex", 1120000000ull, 2 },
+    { "PCSE01177", "Clockwork Harbor", 512000000ull, 3 },
+    { "PCSE01041", "Harbor Lights", 986000000ull, -1 },
+    { "PCSB00700", "Paper Moon", 214000000ull, -1 },
 };
 
 struct DemoCatalog {
@@ -74,14 +74,14 @@ struct DemoCatalog {
 };
 
 constexpr DemoCatalog kDemoCatalog[] = {
-    { "PCSA00001", "US", "Uncharted: Golden Abyss", 1513881600ull, -1 },
-    { "PCSA00029", "EU", "WipEout 2048", 1120000000ull, 2 },
-    { "PCSB00041", "EU", "Gravity Rush", 1449551462ull, 0 },
-    { "PCSE01177", "US", "Iconoclasts", 512000000ull, 3 },
-    { "PCSA00003", "US", "Sound Shapes", 1015856544ull, -1 },
-    { "PCSG00312", "JP", "J-STARS Victory VS", 229297056ull, -1 },
-    { "PCSB00560", "EU", "Minecraft: PS Vita Edition", 368000000ull, -1 },
-    { "PCSA00052", "US", "Tearaway", 1090519040ull, 1 },
+    { "PCSA00001", "US", "Crimson Meridian", 1513881600ull, -1 },
+    { "PCSA00029", "EU", "Neon Apex", 1120000000ull, 2 },
+    { "PCSB00041", "EU", "Stardust Drift", 1449551462ull, 0 },
+    { "PCSE01177", "US", "Clockwork Harbor", 512000000ull, 3 },
+    { "PCSA00003", "US", "Echo Bloom", 1015856544ull, -1 },
+    { "PCSG00312", "JP", "Starfall Rally", 229297056ull, -1 },
+    { "PCSB00560", "EU", "Moss & Machine", 368000000ull, -1 },
+    { "PCSA00052", "US", "Lantern Fox", 1090519040ull, 1 },
 };
 } // namespace
 
