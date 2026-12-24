@@ -1368,14 +1368,19 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
     g->glDisable(GL_BLEND);
     g->glDisable(GL_CULL_FACE);
     g->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    g->glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    g->glClear(GL_COLOR_BUFFER_BIT);
-
     while (g->glGetError() != GL_NO_ERROR) {
     }
 
     {
         GLint viewport_x, viewport_y, viewport_width, viewport_height;
+        if (!g->border_texture)
+            gles_create_border_texture(g);
+        if (!g->border_texture) {
+            /* Without a border the area outside the guest frame still needs
+               a defined colour; the border path covers it opaquely. */
+            g->glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            g->glClear(GL_COLOR_BUFFER_BIT);
+        }
         gles_present_rect(window_width, window_height, width, height, &viewport_x, &viewport_y,
                           &viewport_width, &viewport_height);
         gles_draw_border(g, window_width, window_height, viewport_x, viewport_y, viewport_width,

@@ -172,6 +172,7 @@ typedef struct {
     uint32_t stream_start[SCE_GXM_MAX_VERTEX_STREAMS];
     GLenum gl_index_type;
     GLenum gl_primitive;
+    bool combined;
 } GxmDrawBatch;
 
 typedef struct {
@@ -192,6 +193,9 @@ typedef struct {
     uint64_t hash_frame;
     uint64_t hash_checked_frame;
     uint32_t stable_checks;
+    uint32_t sample_hash;
+    bool sample_valid;
+    uint64_t sample_checked_frame;
     uint64_t last_used;
     uint64_t bytes;
     uint32_t param_key;
@@ -393,6 +397,9 @@ typedef struct SceGxmContext {
     GxmBufferArena index_arena;
     GxmBufferArena draw_uniform_arena;
     GxmBufferArena draw_index_arena;
+    GLuint combined_buffer;
+    uint8_t *combined_stage;
+    uint32_t combined_capacity;
     GxmDrawBatch batch;
     uint8_t *index_scratch;
     uint32_t index_scratch_capacity;
@@ -834,6 +841,384 @@ static unsigned int g_active_texture_unit = UINT_MAX;
 static GLuint g_bound_uniform_block[2];
 static GLuint g_bound_render_ubo[2];
 static GLuint g_bound_draw_uniform_block;
+
+/*
+ * GL state is expensive to poke on the Mali vendor blob: every entry point
+ * crosses a C ABI and validates its arguments. A menu frame issues dozens of
+ * batches whose depth, stencil, blend, viewport, scissor and attribute setup
+ * are identical, so mirror the pieces gxm_flush_state controls and only call
+ * GL when a value actually changes. Anything outside the draw path that
+ * touches GL state resets this cache.
+ */
+typedef struct {
+    bool known;
+    bool enabled;
+    bool generic_zero;
+    GLuint buffer;
+    GLint size;
+    GLenum type;
+    GLboolean normalized;
+    GLsizei stride;
+    uintptr_t offset;
+} GxmGlAttrib;
+
+typedef struct {
+    GLuint program;
+    GLuint array_buffer;
+    GLuint element_buffer;
+    GLuint uniform_buffer;
+    bool viewport_known;
+    GLint viewport[4];
+    bool scissor_known;
+    bool scissor_box_known;
+    bool scissor_enabled;
+    GLint scissor[4];
+    bool cull_known;
+    bool cull_enabled;
+    GLenum cull_mode;
+    bool polygon_offset_known;
+    bool polygon_offset_enabled;
+    GLfloat polygon_offset_factor;
+    GLfloat polygon_offset_units;
+    bool line_width_known;
+    GLfloat line_width;
+    bool depth_known;
+    bool depth_enabled;
+    GLenum depth_func;
+    bool depth_mask;
+    bool stencil_known;
+    bool stencil_enabled;
+    GLenum stencil_front_func, stencil_back_func;
+    GLint stencil_front_ref, stencil_back_ref;
+    GLuint stencil_front_mask, stencil_back_mask;
+    GLenum stencil_front_fail, stencil_front_dfail, stencil_front_dpass;
+    GLenum stencil_back_fail, stencil_back_dfail, stencil_back_dpass;
+    GLuint stencil_front_write_mask, stencil_back_write_mask;
+    bool blend_known;
+    bool blend_enabled;
+    GLenum blend_eq_rgb, blend_eq_a;
+    GLenum blend_src_rgb, blend_dst_rgb, blend_src_a, blend_dst_a;
+    bool color_mask_known;
+    bool color_mask[4];
+    GxmGlAttrib attrib[16];
+} GxmGlStateCache;
+
+static GxmGlStateCache g_gl_state;
+
+static void gxm_gl_cache_reset(void)
+{
+    memset(&g_gl_state, 0, sizeof(g_gl_state));
+    g_gl_state.program = UINT_MAX;
+    g_gl_state.array_buffer = UINT_MAX;
+    g_gl_state.element_buffer = UINT_MAX;
+    g_gl_state.uniform_buffer = UINT_MAX;
+    memset(g_bound_texture, 0, sizeof(g_bound_texture));
+    memset(g_unit_texture_valid, 0, sizeof(g_unit_texture_valid));
+    g_active_texture_unit = UINT_MAX;
+    g_bound_uniform_block[0] = g_bound_uniform_block[1] = 0;
+    g_bound_render_ubo[0] = g_bound_render_ubo[1] = 0;
+    g_bound_draw_uniform_block = 0;
+}
+
+static void gxm_gl_bind_buffer(GLenum target, GLuint buffer)
+{
+    GLuint *slot = NULL;
+
+    if (target == GL_ARRAY_BUFFER)
+        slot = &g_gl_state.array_buffer;
+    else if (target == GL_ELEMENT_ARRAY_BUFFER)
+        slot = &g_gl_state.element_buffer;
+    else if (target == GL_UNIFORM_BUFFER)
+        slot = &g_gl_state.uniform_buffer;
+
+    if (slot) {
+        if (*slot == buffer)
+            return;
+        *slot = buffer;
+    }
+    g_gl->glBindBuffer(target, buffer);
+}
+
+static void gxm_gl_bind_uniform_block(GLuint index, GLuint buffer)
+{
+    g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, index, buffer);
+    /* The generic binding is unspecified after a base bind. */
+    g_gl_state.uniform_buffer = UINT_MAX;
+}
+
+static void gxm_gl_use_program(GLuint program)
+{
+    if (g_gl_state.program == program)
+        return;
+    g_gl->glUseProgram(program);
+    g_gl_state.program = program;
+}
+
+static void gxm_gl_set_viewport(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    if (g_gl_state.viewport_known && g_gl_state.viewport[0] == x &&
+        g_gl_state.viewport[1] == y && g_gl_state.viewport[2] == w &&
+        g_gl_state.viewport[3] == h)
+        return;
+    g_gl->glViewport(x, y, w, h);
+    g_gl_state.viewport_known = true;
+    g_gl_state.viewport[0] = x;
+    g_gl_state.viewport[1] = y;
+    g_gl_state.viewport[2] = w;
+    g_gl_state.viewport[3] = h;
+}
+
+static void gxm_gl_set_scissor(bool enabled, GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    if (!g_gl_state.scissor_known || g_gl_state.scissor_enabled != enabled) {
+        if (enabled)
+            g_gl->glEnable(GL_SCISSOR_TEST);
+        else
+            g_gl->glDisable(GL_SCISSOR_TEST);
+        g_gl_state.scissor_known = true;
+        g_gl_state.scissor_enabled = enabled;
+    }
+    if (enabled) {
+        if (g_gl_state.scissor_box_known && g_gl_state.scissor[0] == x &&
+            g_gl_state.scissor[1] == y && g_gl_state.scissor[2] == w &&
+            g_gl_state.scissor[3] == h)
+            return;
+        g_gl->glScissor(x, y, w, h);
+        g_gl_state.scissor_box_known = true;
+        g_gl_state.scissor[0] = x;
+        g_gl_state.scissor[1] = y;
+        g_gl_state.scissor[2] = w;
+        g_gl_state.scissor[3] = h;
+    }
+}
+
+static void gxm_gl_set_cull(bool enabled, GLenum mode)
+{
+    if (!g_gl_state.cull_known || g_gl_state.cull_enabled != enabled) {
+        if (enabled)
+            g_gl->glEnable(GL_CULL_FACE);
+        else
+            g_gl->glDisable(GL_CULL_FACE);
+        g_gl_state.cull_known = true;
+        g_gl_state.cull_enabled = enabled;
+    }
+    if (enabled && (!g_gl_state.cull_known || g_gl_state.cull_enabled != enabled ||
+                    g_gl_state.cull_mode != mode)) {
+        g_gl->glCullFace(mode);
+        g_gl_state.cull_mode = mode;
+    }
+}
+
+static void gxm_gl_set_polygon_offset(bool enabled, GLfloat factor, GLfloat units)
+{
+    if (!g_gl_state.polygon_offset_known ||
+        g_gl_state.polygon_offset_enabled != enabled) {
+        if (enabled)
+            g_gl->glEnable(GL_POLYGON_OFFSET_FILL);
+        else
+            g_gl->glDisable(GL_POLYGON_OFFSET_FILL);
+        g_gl_state.polygon_offset_known = true;
+        g_gl_state.polygon_offset_enabled = enabled;
+        if (enabled) {
+            g_gl->glPolygonOffset(factor, units);
+            g_gl_state.polygon_offset_factor = factor;
+            g_gl_state.polygon_offset_units = units;
+            return;
+        }
+    }
+    if (enabled && (g_gl_state.polygon_offset_factor != factor ||
+                    g_gl_state.polygon_offset_units != units)) {
+        g_gl->glPolygonOffset(factor, units);
+        g_gl_state.polygon_offset_factor = factor;
+        g_gl_state.polygon_offset_units = units;
+    }
+}
+
+static void gxm_gl_set_line_width(GLfloat width)
+{
+    if (g_gl_state.line_width_known && g_gl_state.line_width == width)
+        return;
+    g_gl->glLineWidth(width);
+    g_gl_state.line_width_known = true;
+    g_gl_state.line_width = width;
+}
+
+static void gxm_gl_set_depth(bool enabled, GLenum func, bool mask)
+{
+    bool was_enabled = g_gl_state.depth_known && g_gl_state.depth_enabled;
+
+    if (!g_gl_state.depth_known || g_gl_state.depth_enabled != enabled) {
+        if (enabled)
+            g_gl->glEnable(GL_DEPTH_TEST);
+        else
+            g_gl->glDisable(GL_DEPTH_TEST);
+        g_gl_state.depth_known = true;
+        g_gl_state.depth_enabled = enabled;
+    }
+    if (!enabled)
+        return;
+    if (!was_enabled || g_gl_state.depth_func != func) {
+        g_gl->glDepthFunc(func);
+        g_gl_state.depth_func = func;
+    }
+    if (!was_enabled || g_gl_state.depth_mask != mask) {
+        g_gl->glDepthMask(mask ? GL_TRUE : GL_FALSE);
+        g_gl_state.depth_mask = mask;
+    }
+}
+
+static void gxm_gl_set_stencil(bool enabled, GLenum front_func, GLint front_ref,
+                               GLuint front_mask, GLenum front_fail, GLenum front_dfail,
+                               GLenum front_dpass, GLuint front_write_mask, GLenum back_func,
+                               GLint back_ref, GLuint back_mask, GLenum back_fail,
+                               GLenum back_dfail, GLenum back_dpass, GLuint back_write_mask)
+{
+    bool force;
+
+    if (!g_gl_state.stencil_known || g_gl_state.stencil_enabled != enabled) {
+        if (enabled)
+            g_gl->glEnable(GL_STENCIL_TEST);
+        else
+            g_gl->glDisable(GL_STENCIL_TEST);
+        g_gl_state.stencil_known = true;
+        g_gl_state.stencil_enabled = enabled;
+    }
+    if (!enabled)
+        return;
+
+    force = !g_gl_state.stencil_front_func;
+    if (force || g_gl_state.stencil_front_func != front_func ||
+        g_gl_state.stencil_front_ref != front_ref ||
+        g_gl_state.stencil_front_mask != front_mask ||
+        g_gl_state.stencil_front_fail != front_fail ||
+        g_gl_state.stencil_front_dfail != front_dfail ||
+        g_gl_state.stencil_front_dpass != front_dpass ||
+        g_gl_state.stencil_front_write_mask != front_write_mask) {
+        g_gl->glStencilFuncSeparate(GL_FRONT, front_func, front_ref, front_mask);
+        g_gl->glStencilOpSeparate(GL_FRONT, front_fail, front_dfail, front_dpass);
+        g_gl->glStencilMaskSeparate(GL_FRONT, front_write_mask);
+        g_gl_state.stencil_front_func = front_func;
+        g_gl_state.stencil_front_ref = front_ref;
+        g_gl_state.stencil_front_mask = front_mask;
+        g_gl_state.stencil_front_fail = front_fail;
+        g_gl_state.stencil_front_dfail = front_dfail;
+        g_gl_state.stencil_front_dpass = front_dpass;
+        g_gl_state.stencil_front_write_mask = front_write_mask;
+    }
+    force = !g_gl_state.stencil_back_func;
+    if (force || g_gl_state.stencil_back_func != back_func ||
+        g_gl_state.stencil_back_ref != back_ref ||
+        g_gl_state.stencil_back_mask != back_mask ||
+        g_gl_state.stencil_back_fail != back_fail ||
+        g_gl_state.stencil_back_dfail != back_dfail ||
+        g_gl_state.stencil_back_dpass != back_dpass ||
+        g_gl_state.stencil_back_write_mask != back_write_mask) {
+        g_gl->glStencilFuncSeparate(GL_BACK, back_func, back_ref, back_mask);
+        g_gl->glStencilOpSeparate(GL_BACK, back_fail, back_dfail, back_dpass);
+        g_gl->glStencilMaskSeparate(GL_BACK, back_write_mask);
+        g_gl_state.stencil_back_func = back_func;
+        g_gl_state.stencil_back_ref = back_ref;
+        g_gl_state.stencil_back_mask = back_mask;
+        g_gl_state.stencil_back_fail = back_fail;
+        g_gl_state.stencil_back_dfail = back_dfail;
+        g_gl_state.stencil_back_dpass = back_dpass;
+        g_gl_state.stencil_back_write_mask = back_write_mask;
+    }
+}
+
+static void gxm_gl_set_blend(bool enabled, GLenum eq_rgb, GLenum eq_a, GLenum src_rgb,
+                             GLenum dst_rgb, GLenum src_a, GLenum dst_a)
+{
+    if (!g_gl_state.blend_known || g_gl_state.blend_enabled != enabled) {
+        if (enabled)
+            g_gl->glEnable(GL_BLEND);
+        else
+            g_gl->glDisable(GL_BLEND);
+        g_gl_state.blend_known = true;
+        g_gl_state.blend_enabled = enabled;
+    }
+    if (!enabled)
+        return;
+    if (g_gl_state.blend_eq_rgb != eq_rgb || g_gl_state.blend_eq_a != eq_a ||
+        g_gl_state.blend_eq_rgb == 0) {
+        g_gl->glBlendEquationSeparate(eq_rgb, eq_a);
+        g_gl_state.blend_eq_rgb = eq_rgb;
+        g_gl_state.blend_eq_a = eq_a;
+    }
+    if (g_gl_state.blend_src_rgb != src_rgb || g_gl_state.blend_dst_rgb != dst_rgb ||
+        g_gl_state.blend_src_a != src_a || g_gl_state.blend_dst_a != dst_a ||
+        g_gl_state.blend_src_rgb == 0) {
+        g_gl->glBlendFuncSeparate(src_rgb, dst_rgb, src_a, dst_a);
+        g_gl_state.blend_src_rgb = src_rgb;
+        g_gl_state.blend_dst_rgb = dst_rgb;
+        g_gl_state.blend_src_a = src_a;
+        g_gl_state.blend_dst_a = dst_a;
+    }
+}
+
+static void gxm_gl_set_color_mask(bool r, bool g, bool b, bool a)
+{
+    if (g_gl_state.color_mask_known && g_gl_state.color_mask[0] == r &&
+        g_gl_state.color_mask[1] == g && g_gl_state.color_mask[2] == b &&
+        g_gl_state.color_mask[3] == a)
+        return;
+    g_gl->glColorMask(r ? GL_TRUE : GL_FALSE, g ? GL_TRUE : GL_FALSE, b ? GL_TRUE : GL_FALSE,
+                      a ? GL_TRUE : GL_FALSE);
+    g_gl_state.color_mask_known = true;
+    g_gl_state.color_mask[0] = r;
+    g_gl_state.color_mask[1] = g;
+    g_gl_state.color_mask[2] = b;
+    g_gl_state.color_mask[3] = a;
+}
+
+static void gxm_gl_attrib_array(GLuint location, GLuint buffer, GLint size, GLenum type,
+                                GLboolean normalized, GLsizei stride, uintptr_t offset)
+{
+    GxmGlAttrib *a;
+
+    if (location >= ARRAY_SIZE(g_gl_state.attrib))
+        return;
+    a = &g_gl_state.attrib[location];
+    if (a->known && a->enabled && !a->generic_zero && a->buffer == buffer && a->size == size &&
+        a->type == type && a->normalized == normalized && a->stride == stride &&
+        a->offset == offset)
+        return;
+    if (!a->known || !a->enabled || a->generic_zero)
+        g_gl->glEnableVertexAttribArray(location);
+    gxm_gl_bind_buffer(GL_ARRAY_BUFFER, buffer);
+    g_gl->glVertexAttribPointer(location, size, type, normalized, stride,
+                                (const void *)(uintptr_t)offset);
+    a->known = true;
+    a->enabled = true;
+    a->generic_zero = false;
+    a->buffer = buffer;
+    a->size = size;
+    a->type = type;
+    a->normalized = normalized;
+    a->stride = stride;
+    a->offset = offset;
+}
+
+static void gxm_gl_attrib_zero(GLuint location)
+{
+    GxmGlAttrib *a;
+
+    if (location >= ARRAY_SIZE(g_gl_state.attrib))
+        return;
+    a = &g_gl_state.attrib[location];
+    if (a->known && !a->enabled && a->generic_zero)
+        return;
+    if (!a->known || a->enabled)
+        g_gl->glDisableVertexAttribArray(location);
+    if (!a->known || a->enabled || !a->generic_zero) {
+        if (g_gl->glVertexAttrib1f)
+            g_gl->glVertexAttrib1f(location, 0.0f);
+    }
+    a->known = true;
+    a->enabled = false;
+    a->generic_zero = true;
+}
+
 static SceGxmDisplayQueueCallback *g_display_callback;
 static uint32_t g_display_callback_data_size;
 
@@ -996,7 +1381,7 @@ static void gxm_compile_shader(GLuint shader, const char *source, const char *na
  * it is cached under <vfs root>/cache/shaders. Driver-level shader objects are
  * not portable and are never cached.
  */
-#define GXM_SHADER_CACHE_VERSION 7u
+#define GXM_SHADER_CACHE_VERSION 8u
 
 static uint32_t gxm_hash_bytes(uint32_t hash, const void *data, size_t size);
 
@@ -1960,6 +2345,74 @@ static uint32_t gxm_texture_hash(const SceGxmTextureInner *texture, const void *
     return hash;
 }
 
+/*
+ * Large textures are mostly atlases that never change after loading. Reading
+ * all 8 MB every re-validation costs milliseconds on a handheld, so sample a
+ * fixed set of cache lines on every scene and keep the full content hash for
+ * an occasional certainty check. A changed sample forces the full hash and
+ * re-upload immediately; a local edit that misses every sample is still found
+ * by the periodic full check.
+ */
+#define GXM_TEXTURE_SAMPLE_BYTES (512u * 1024u)
+#define GXM_TEXTURE_SAMPLE_WORDS 16u
+
+static uint32_t gxm_texture_sample_hash(const SceGxmTextureInner *texture, const void *data)
+{
+    SceGxmTextureFormat format = gxm_texture_get_format(texture);
+    SceGxmTextureType type = (SceGxmTextureType)gxm_texture_get_type(texture);
+    uint32_t hash = 2166136261u;
+    uint32_t faces = (type == SCE_GXM_TEXTURE_CUBE || type == SCE_GXM_TEXTURE_CUBE_ARBITRARY) ? 6
+                                                                                            : 1;
+
+    hash = gxm_hash_bytes(hash, &format, sizeof(format));
+    hash = gxm_hash_bytes(hash, &type, sizeof(type));
+
+    for (uint32_t face = 0; face < faces; face++) {
+        for (uint32_t level = 0;; level++) {
+            GxmTextureLevel info;
+
+            if (gxm_texture_get_level(texture, face, level, &info) != 0)
+                break;
+            if (info.size <= GXM_TEXTURE_SAMPLE_BYTES) {
+                hash = gxm_hash_bytes_fast(hash, (const uint8_t *)data + info.offset, info.size);
+            } else {
+                const uint8_t *bytes = (const uint8_t *)data + info.offset;
+                uint32_t step = (info.size / GXM_TEXTURE_SAMPLE_WORDS) & ~3u;
+                uint32_t word;
+
+                if (step < 4)
+                    step = 4;
+                for (unsigned int i = 0; i < GXM_TEXTURE_SAMPLE_WORDS; i++) {
+                    uint32_t offset = i * step;
+
+                    if (offset + 4 > info.size)
+                        offset = info.size - 4;
+                    memcpy(&word, bytes + offset, sizeof(word));
+                    hash = (hash ^ word) * 16777619u;
+                }
+                memcpy(&word, bytes + info.size - 4, sizeof(word));
+                hash = (hash ^ word) * 16777619u;
+            }
+            if (gxm_force_level0())
+                break;
+        }
+    }
+
+    {
+        uint32_t base = (uint32_t)(format & SCE_GXM_TEXTURE_BASE_FORMAT_MASK);
+
+        if (base == SCE_GXM_TEXTURE_BASE_FORMAT_P4 || base == SCE_GXM_TEXTURE_BASE_FORMAT_P8) {
+            const uint32_t *palette = (const uint32_t *)(uintptr_t)(texture->palette_addr << 6);
+            uint32_t entries = base == SCE_GXM_TEXTURE_BASE_FORMAT_P4 ? 16 : 256;
+
+            if (palette)
+                hash = gxm_hash_bytes_fast(hash, palette, entries * sizeof(uint32_t));
+        }
+    }
+
+    return hash;
+}
+
 static GLenum gxm_wrap_mode(unsigned int mode)
 {
     switch (mode) {
@@ -2444,10 +2897,10 @@ static int gxm_texture_hash_interval(const GxmTextureCache *cache)
        the interval so a scene full of atlases does not spend milliseconds per
        frame proving that nothing changed. */
     {
-        uint64_t interval = GXM_STABLE_TEXTURE_HASH_INTERVAL + cache->bytes / (512u * 1024u);
+        uint64_t interval = GXM_STABLE_TEXTURE_HASH_INTERVAL + cache->bytes / (16u * 1024u);
 
-        if (interval > 120)
-            interval = 120;
+        if (interval > 600)
+            interval = 600;
         return (int)interval;
     }
 }
@@ -2573,26 +3026,58 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
     }
 
     /*
-     * Hashing a 2048x2048 texture costs several milliseconds, and a scene can
-     * bind a dozen of them every frame. VITA2NATIVE_DEBUG_TEXTURE_HASH_INTERVAL=N
-     * checks contents once every N frames instead of every frame; the default
-     * keeps the previous per-frame behaviour.
+     * Large textures get a cheap sample check every scene, with a full hash
+     * only when the sample changed or the periodic certainty check came due.
+     * Small textures keep the old interval skip: hashing them is cheap.
      */
     {
-        int interval = gxm_texture_hash_interval(cache);
+        bool large = cache && cache->bytes >= GXM_TEXTURE_SAMPLE_BYTES;
+        bool sample_changed = false;
 
-        if (cache && interval > 1 && cache->hash_checked_frame &&
-            g_gxm_frame - cache->hash_checked_frame < (uint64_t)interval) {
-            cache->hash_frame = g_gxm_frame;
-            if (g_bound_texture[unit] != cache->tex) {
-                g_gl->glBindTexture(target, cache->tex);
-                g_bound_texture[unit] = cache->tex;
+        if (large) {
+            int interval = gxm_texture_hash_interval(cache);
+            bool check_sample = !cache->sample_valid || cache->stable_checks < GXM_STABLE_TEXTURE_CHECKS ||
+                !cache->sample_checked_frame ||
+                g_gxm_frame - cache->sample_checked_frame >= 4;
+            bool sample_match = true;
+
+            if (check_sample) {
+                uint32_t sample = gxm_texture_sample_hash(texture, data);
+
+                cache->sample_checked_frame = g_gxm_frame;
+                sample_match = cache->sample_valid && sample == cache->sample_hash;
+                sample_changed = !sample_match;
             }
-            gxm_apply_texture_params(cache, texture, target, mip_count);
-            cache->last_used = ++g_texture_clock;
-            g_texture_cache_hits++;
-            return true;
+            if (!sample_changed && interval > 1 && cache->hash_checked_frame &&
+                g_gxm_frame - cache->hash_checked_frame < (uint64_t)interval) {
+                cache->hash_frame = g_gxm_frame;
+                if (g_bound_texture[unit] != cache->tex) {
+                    g_gl->glBindTexture(target, cache->tex);
+                    g_bound_texture[unit] = cache->tex;
+                }
+                gxm_apply_texture_params(cache, texture, target, mip_count);
+                cache->last_used = ++g_texture_clock;
+                g_texture_cache_hits++;
+                return true;
+            }
+            (void)sample_match;
+        } else {
+            int interval = gxm_texture_hash_interval(cache);
+
+            if (cache && interval > 1 && cache->hash_checked_frame &&
+                g_gxm_frame - cache->hash_checked_frame < (uint64_t)interval) {
+                cache->hash_frame = g_gxm_frame;
+                if (g_bound_texture[unit] != cache->tex) {
+                    g_gl->glBindTexture(target, cache->tex);
+                    g_bound_texture[unit] = cache->tex;
+                }
+                gxm_apply_texture_params(cache, texture, target, mip_count);
+                cache->last_used = ++g_texture_clock;
+                g_texture_cache_hits++;
+                return true;
+            }
         }
+        (void)sample_changed;
     }
 
     {
@@ -2611,6 +3096,11 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
     if (cache && cache->hash == hash) {
         cache->hash_frame = g_gxm_frame;
         cache->hash_checked_frame = g_gxm_frame;
+        if (cache->bytes >= GXM_TEXTURE_SAMPLE_BYTES) {
+            cache->sample_hash = gxm_texture_sample_hash(texture, data);
+            cache->sample_valid = true;
+            cache->sample_checked_frame = g_gxm_frame;
+        }
         if (cache->stable_checks < 1000000u)
             cache->stable_checks++;
         if (g_bound_texture[unit] != cache->tex) {
@@ -2939,6 +3429,10 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
     cache->hash_frame = g_gxm_frame;
     cache->hash_checked_frame = g_gxm_frame;
     cache->stable_checks = 0;
+    cache->sample_valid = cache->bytes >= GXM_TEXTURE_SAMPLE_BYTES;
+    cache->sample_hash =
+        cache->sample_valid ? gxm_texture_sample_hash(texture, data) : 0;
+    cache->sample_checked_frame = cache->sample_valid ? g_gxm_frame : 0;
     cache->last_used = ++g_texture_clock;
     cache->valid = true;
 
@@ -2998,7 +3492,7 @@ static void gxm_arena_init(GxmBufferArena *arena, GLenum target, uint32_t initia
     arena->used = 0;
     arena->stage = malloc(initial_capacity);
     arena->stage_capacity = arena->stage ? initial_capacity : 0;
-    g_gl->glBindBuffer(target, arena->buffer);
+    gxm_gl_bind_buffer(target, arena->buffer);
     g_gl->glBufferData(target, (GLsizeiptr)arena->capacity, NULL, GL_STREAM_DRAW);
 }
 
@@ -3021,7 +3515,7 @@ static void gxm_arena_reserve(GxmBufferArena *arena, GLenum target, uint32_t siz
     while (arena->capacity < offset + size)
         arena->capacity *= 2;
 
-    g_gl->glBindBuffer(target, arena->buffer);
+    gxm_gl_bind_buffer(target, arena->buffer);
     g_gl->glBufferData(target, (GLsizeiptr)arena->capacity, NULL, GL_STREAM_DRAW);
     arena->used = 0;
 
@@ -3068,7 +3562,7 @@ static void gxm_arena_commit(GxmBufferArena *arena, GLenum target, uint32_t star
     if (!arena->buffer || !arena->stage || end <= start || end > arena->stage_capacity)
         return;
 
-    g_gl->glBindBuffer(target, arena->buffer);
+    gxm_gl_bind_buffer(target, arena->buffer);
 
     /* Re-writing a buffer that queued draws still read makes the driver wait
        for (or copy) the old storage: on the Mali blob that cost about 5 ms
@@ -3093,9 +3587,8 @@ static void gxm_arena_commit_batch(GxmBufferArena *arena, GLenum target, uint32_
     if (!arena->buffer || !arena->stage || end == 0 || end > arena->stage_capacity)
         return;
 
-    g_gl->glBindBuffer(target, arena->buffer);
-    g_gl->glBufferData(target, (GLsizeiptr)end, NULL, GL_STREAM_DRAW);
-    g_gl->glBufferSubData(target, 0, (GLsizeiptr)end, arena->stage);
+    gxm_gl_bind_buffer(target, arena->buffer);
+    g_gl->glBufferData(target, (GLsizeiptr)end, arena->stage, GL_STREAM_DRAW);
 }
 
 static uint32_t gxm_arena_upload(GxmBufferArena *arena, GLenum target, const void *data,
@@ -3201,7 +3694,7 @@ static void gxm_upload_uniforms(SceGxmContext *context, const SceGxmRegisteredPr
         context->uniform_block[index] = buffer;
     }
 
-    g_gl->glBindBuffer(GL_UNIFORM_BUFFER, buffer);
+    gxm_gl_bind_buffer(GL_UNIFORM_BUFFER, buffer);
     if (!(context->uniform_shadow[index] && context->uniform_shadow_size[index] == total &&
           memcmp(context->uniform_shadow[index], data, total) == 0)) {
         if (context->uniform_shadow_size[index] != total) {
@@ -3224,7 +3717,7 @@ static void gxm_upload_uniforms(SceGxmContext *context, const SceGxmRegisteredPr
     }
 
     if (g_bound_uniform_block[index] != buffer) {
-        g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, index, buffer);
+        gxm_gl_bind_uniform_block(index, buffer);
         g_bound_uniform_block[index] = buffer;
     }
 }
@@ -3308,7 +3801,7 @@ static void gxm_apply_viewport(SceGxmContext *context)
             iw = 1;
         if (ih < 1)
             ih = 1;
-        g_gl->glViewport(ix, iy, iw, ih);
+        gxm_gl_set_viewport(ix, iy, iw, ih);
         if (vita2native_env_flag("VITA2NATIVE_DEBUG_TRACE_VIEWPORT")) {
             static unsigned int logged;
 
@@ -3319,7 +3812,7 @@ static void gxm_apply_viewport(SceGxmContext *context)
                     height);
         }
     } else {
-        g_gl->glViewport(0, 0, (GLsizei)width, (GLsizei)height);
+        gxm_gl_set_viewport(0, 0, (GLsizei)width, (GLsizei)height);
     }
 }
 
@@ -3332,8 +3825,7 @@ static void gxm_apply_region_clip(SceGxmContext *context)
 
     switch (context->region_clip_mode) {
     case SCE_GXM_REGION_CLIP_ALL:
-        g_gl->glEnable(GL_SCISSOR_TEST);
-        g_gl->glScissor(0, 0, 0, 0);
+        gxm_gl_set_scissor(true, 0, 0, 0, 0);
         return;
     case SCE_GXM_REGION_CLIP_OUTSIDE:
         break;
@@ -3341,7 +3833,7 @@ static void gxm_apply_region_clip(SceGxmContext *context)
         /* GLES cannot invert a scissor rectangle; approximate as disabled. */
     case SCE_GXM_REGION_CLIP_NONE:
     default:
-        g_gl->glDisable(GL_SCISSOR_TEST);
+        gxm_gl_set_scissor(false, 0, 0, 0, 0);
         return;
     }
 
@@ -3358,8 +3850,7 @@ static void gxm_apply_region_clip(SceGxmContext *context)
     if (h < 0)
         h = 0;
 
-    g_gl->glEnable(GL_SCISSOR_TEST);
-    g_gl->glScissor(x, y, w, h);
+    gxm_gl_set_scissor(true, x, y, w, h);
 }
 
 static int gxm_no_cull(void)
@@ -3395,7 +3886,7 @@ static void gxm_apply_cull(SceGxmContext *context)
     bool cull_front = false, cull_back = false;
 
     if (gxm_no_cull()) {
-        g_gl->glDisable(GL_CULL_FACE);
+        gxm_gl_set_cull(false, GL_BACK);
         return;
     }
 
@@ -3423,11 +3914,10 @@ static void gxm_apply_cull(SceGxmContext *context)
     }
 
     if (cull_front || cull_back) {
-        g_gl->glEnable(GL_CULL_FACE);
-        g_gl->glCullFace(cull_front && cull_back ? GL_FRONT_AND_BACK
-                                                 : cull_front ? GL_FRONT : GL_BACK);
+        gxm_gl_set_cull(true, cull_front && cull_back ? GL_FRONT_AND_BACK
+                                                      : cull_front ? GL_FRONT : GL_BACK);
     } else {
-        g_gl->glDisable(GL_CULL_FACE);
+        gxm_gl_set_cull(false, GL_BACK);
     }
 }
 
@@ -3536,7 +4026,7 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
     bool both_side_disabled;
     uint64_t prof = gxm_profile_active() ? gxm_time_ns() : 0;
 
-    g_gl->glUseProgram(program);
+    gxm_gl_use_program(program);
 
     if (fp && fp->uses_texture_barrier && context->render_target &&
         context->render_target->color && !context->render_target->msaa_fbo &&
@@ -3603,9 +4093,9 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
             1.0f,
         };
         if (both_side_disabled)
-            g_gl->glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            gxm_gl_set_color_mask(false, false, false, false);
 
-        g_gl->glBindBuffer(GL_UNIFORM_BUFFER, context->ubo[0]);
+        gxm_gl_bind_buffer(GL_UNIFORM_BUFFER, context->ubo[0]);
         if (!context->vert_info_valid ||
             memcmp(&context->last_vert_info, &vert, sizeof(vert)) != 0) {
             if (context->ubo_capacity[0] < sizeof(vert)) {
@@ -3618,11 +4108,11 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
             context->vert_info_valid = true;
         }
         if (g_bound_render_ubo[0] != context->ubo[0]) {
-            g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, 2, context->ubo[0]);
+            gxm_gl_bind_uniform_block(2, context->ubo[0]);
             g_bound_render_ubo[0] = context->ubo[0];
         }
 
-        g_gl->glBindBuffer(GL_UNIFORM_BUFFER, context->ubo[1]);
+        gxm_gl_bind_buffer(GL_UNIFORM_BUFFER, context->ubo[1]);
         if (!context->frag_info_valid ||
             memcmp(&context->last_frag_info, &frag, sizeof(frag)) != 0) {
             if (context->ubo_capacity[1] < sizeof(frag)) {
@@ -3635,7 +4125,7 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
             context->frag_info_valid = true;
         }
         if (g_bound_render_ubo[1] != context->ubo[1]) {
-            g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, 3, context->ubo[1]);
+            gxm_gl_bind_uniform_block(3, context->ubo[1]);
             g_bound_render_ubo[1] = context->ubo[1];
         }
     }
@@ -3653,58 +4143,50 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
     gxm_apply_cull(context);
 
     if (context->front_depth_bias_factor || context->front_depth_bias_units) {
-        g_gl->glEnable(GL_POLYGON_OFFSET_FILL);
-        g_gl->glPolygonOffset((GLfloat)context->front_depth_bias_factor,
-                              (GLfloat)context->front_depth_bias_units);
+        gxm_gl_set_polygon_offset(true, (GLfloat)context->front_depth_bias_factor,
+                                  (GLfloat)context->front_depth_bias_units);
     } else {
-        g_gl->glDisable(GL_POLYGON_OFFSET_FILL);
+        gxm_gl_set_polygon_offset(false, 0.0f, 0.0f);
     }
 
-    if (context->front_point_line_width > 1)
-        g_gl->glLineWidth((GLfloat)context->front_point_line_width);
-    else
-        g_gl->glLineWidth(1.0f);
+    gxm_gl_set_line_width(context->front_point_line_width > 1
+                              ? (GLfloat)context->front_point_line_width
+                              : 1.0f);
 
     /* Depth and stencil. */
     if (context->ds_surface) {
         GxmDsLayout layout = gxm_ds_layout(gxm_ds_surface_get_format(context->ds_surface));
+        bool depth_write = context->depth_write == SCE_GXM_DEPTH_WRITE_ENABLED;
 
-        if (layout.depth_bits) {
-            g_gl->glEnable(GL_DEPTH_TEST);
-            g_gl->glDepthFunc(gxm_depth_func_to_gl(context->depth_func));
-            g_gl->glDepthMask(context->depth_write == SCE_GXM_DEPTH_WRITE_ENABLED ? GL_TRUE
-                                                                                  : GL_FALSE);
-            if (gxm_no_depth_test()) {
-                g_gl->glDisable(GL_DEPTH_TEST);
-                g_gl->glDepthMask(GL_FALSE);
-            }
+        if (layout.depth_bits && !gxm_no_depth_test()) {
+            gxm_gl_set_depth(true, gxm_depth_func_to_gl(context->depth_func), depth_write);
         } else {
-            g_gl->glDisable(GL_DEPTH_TEST);
-            g_gl->glDepthMask(GL_FALSE);
+            gxm_gl_set_depth(false, GL_ALWAYS, false);
         }
 
         if (layout.has_stencil) {
-            g_gl->glEnable(GL_STENCIL_TEST);
-            g_gl->glStencilFuncSeparate(GL_FRONT, gxm_stencil_func_to_gl(context->front_stencil_func),
-                                        (GLint)context->front_stencil_ref,
-                                        context->front_stencil_compare_mask);
-            g_gl->glStencilOpSeparate(GL_FRONT, gxm_stencil_op_to_gl(context->front_stencil_fail),
-                                      gxm_stencil_op_to_gl(context->front_stencil_depth_fail),
-                                      gxm_stencil_op_to_gl(context->front_stencil_pass));
-            g_gl->glStencilMaskSeparate(GL_FRONT, context->front_stencil_write_mask);
-            g_gl->glStencilFuncSeparate(GL_BACK, gxm_stencil_func_to_gl(context->back_stencil_func),
-                                        (GLint)context->back_stencil_ref,
-                                        context->back_stencil_compare_mask);
-            g_gl->glStencilOpSeparate(GL_BACK, gxm_stencil_op_to_gl(context->back_stencil_fail),
-                                      gxm_stencil_op_to_gl(context->back_stencil_depth_fail),
-                                      gxm_stencil_op_to_gl(context->back_stencil_pass));
-            g_gl->glStencilMaskSeparate(GL_BACK, context->back_stencil_write_mask);
+            gxm_gl_set_stencil(true, gxm_stencil_func_to_gl(context->front_stencil_func),
+                               (GLint)context->front_stencil_ref,
+                               context->front_stencil_compare_mask,
+                               gxm_stencil_op_to_gl(context->front_stencil_fail),
+                               gxm_stencil_op_to_gl(context->front_stencil_depth_fail),
+                               gxm_stencil_op_to_gl(context->front_stencil_pass),
+                               context->front_stencil_write_mask,
+                               gxm_stencil_func_to_gl(context->back_stencil_func),
+                               (GLint)context->back_stencil_ref,
+                               context->back_stencil_compare_mask,
+                               gxm_stencil_op_to_gl(context->back_stencil_fail),
+                               gxm_stencil_op_to_gl(context->back_stencil_depth_fail),
+                               gxm_stencil_op_to_gl(context->back_stencil_pass),
+                               context->back_stencil_write_mask);
         } else {
-            g_gl->glDisable(GL_STENCIL_TEST);
+            gxm_gl_set_stencil(false, GL_ALWAYS, 0, 0, GL_KEEP, GL_KEEP, GL_KEEP, 0, GL_ALWAYS,
+                               0, 0, GL_KEEP, GL_KEEP, GL_KEEP, 0);
         }
     } else {
-        g_gl->glDisable(GL_DEPTH_TEST);
-        g_gl->glDisable(GL_STENCIL_TEST);
+        gxm_gl_set_depth(false, GL_ALWAYS, false);
+        gxm_gl_set_stencil(false, GL_ALWAYS, 0, 0, GL_KEEP, GL_KEEP, GL_KEEP, 0, GL_ALWAYS, 0, 0,
+                           GL_KEEP, GL_KEEP, GL_KEEP, 0);
     }
 
     /* Blend and color mask from the fragment program. */
@@ -3714,34 +4196,30 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
         if (fp->standard_blend) {
             /* Shader SOP2 was translated to a pass-through of the source;
                its alpha blend runs as fixed-function GL blending. */
-            g_gl->glEnable(GL_BLEND);
-            g_gl->glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-            g_gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA,
-                                      GL_ONE_MINUS_SRC_ALPHA);
+            gxm_gl_set_blend(true, GL_FUNC_ADD, GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                             GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         } else if (gxm_force_blend()) {
             /* Diagnostic: override the guest blend state. */
-            g_gl->glEnable(GL_BLEND);
-            g_gl->glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-            g_gl->glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            gxm_gl_set_blend(true, GL_FUNC_ADD, GL_FUNC_ADD, GL_ONE, GL_ONE_MINUS_SRC_ALPHA,
+                             GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else if (b->colorFunc != SCE_GXM_BLEND_FUNC_NONE ||
                    b->alphaFunc != SCE_GXM_BLEND_FUNC_NONE) {
-            g_gl->glEnable(GL_BLEND);
-            g_gl->glBlendEquationSeparate(gxm_blend_func_to_gl_equation((SceGxmBlendFunc)b->colorFunc),
-                                          gxm_blend_func_to_gl_equation((SceGxmBlendFunc)b->alphaFunc));
-            g_gl->glBlendFuncSeparate(gxm_blend_factor_to_gl((SceGxmBlendFactor)b->colorSrc),
-                                      gxm_blend_factor_to_gl((SceGxmBlendFactor)b->colorDst),
-                                      gxm_blend_factor_to_gl((SceGxmBlendFactor)b->alphaSrc),
-                                      gxm_blend_factor_to_gl((SceGxmBlendFactor)b->alphaDst));
+            gxm_gl_set_blend(true, gxm_blend_func_to_gl_equation((SceGxmBlendFunc)b->colorFunc),
+                             gxm_blend_func_to_gl_equation((SceGxmBlendFunc)b->alphaFunc),
+                             gxm_blend_factor_to_gl((SceGxmBlendFactor)b->colorSrc),
+                             gxm_blend_factor_to_gl((SceGxmBlendFactor)b->colorDst),
+                             gxm_blend_factor_to_gl((SceGxmBlendFactor)b->alphaSrc),
+                             gxm_blend_factor_to_gl((SceGxmBlendFactor)b->alphaDst));
         } else {
-            g_gl->glDisable(GL_BLEND);
+            gxm_gl_set_blend(false, GL_FUNC_ADD, GL_FUNC_ADD, GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
         }
         if (both_side_disabled)
-            g_gl->glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            gxm_gl_set_color_mask(false, false, false, false);
         else
-            g_gl->glColorMask((b->colorMask & SCE_GXM_COLOR_MASK_R) ? GL_TRUE : GL_FALSE,
-                              (b->colorMask & SCE_GXM_COLOR_MASK_G) ? GL_TRUE : GL_FALSE,
-                              (b->colorMask & SCE_GXM_COLOR_MASK_B) ? GL_TRUE : GL_FALSE,
-                              (b->colorMask & SCE_GXM_COLOR_MASK_A) ? GL_TRUE : GL_FALSE);
+            gxm_gl_set_color_mask((b->colorMask & SCE_GXM_COLOR_MASK_R) != 0,
+                                  (b->colorMask & SCE_GXM_COLOR_MASK_G) != 0,
+                                  (b->colorMask & SCE_GXM_COLOR_MASK_B) != 0,
+                                  (b->colorMask & SCE_GXM_COLOR_MASK_A) != 0);
     }
 
     if (prof) {
@@ -3779,12 +4257,13 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
                 continue;
 
             type = gxm_attribute_type((SceGxmAttributeFormat)a->format);
-            g_gl->glEnableVertexAttribArray((GLuint)location);
-            g_gl->glBindBuffer(GL_ARRAY_BUFFER, context->stream_arena[a->streamIndex].buffer);
-            g_gl->glVertexAttribPointer(
-                (GLuint)location, a->componentCount, type,
-                gxm_attribute_normalized((SceGxmAttributeFormat)a->format), s->stride,
-                (const void *)(uintptr_t)(stream_starts[a->streamIndex] + a->offset));
+            gxm_gl_attrib_array((GLuint)location,
+                                context->batch.combined && context->combined_buffer
+                                    ? context->combined_buffer
+                                    : context->stream_arena[a->streamIndex].buffer,
+                                a->componentCount, type,
+                                gxm_attribute_normalized((SceGxmAttributeFormat)a->format),
+                                (GLsizei)s->stride, stream_starts[a->streamIndex] + a->offset);
         }
     }
 
@@ -3994,6 +4473,8 @@ EXPORT(SceGxm, 0xEDDC5FB2, int, sceGxmDestroyContext, SceGxmContext *context)
         if (context->draw_index_arena.buffer)
             g_gl->glDeleteBuffers(1, &context->draw_index_arena.buffer);
         free(context->draw_index_arena.stage);
+        if (context->combined_buffer)
+            g_gl->glDeleteBuffers(1, &context->combined_buffer);
         if (context->uniform_block[0] || context->uniform_block[1])
             g_gl->glDeleteBuffers(2, context->uniform_block);
     }
@@ -4007,6 +4488,7 @@ EXPORT(SceGxm, 0xEDDC5FB2, int, sceGxmDestroyContext, SceGxmContext *context)
     free(context->fragment_uniform_arena);
     free(context->uniform_shadow[0]);
     free(context->uniform_shadow[1]);
+    free(context->combined_stage);
     gxm_command_free(context->cmd_head);
     context->cmd_head = NULL;
     context->cmd_tail = NULL;
@@ -5525,6 +6007,7 @@ static bool gxm_depth_export_read(GLuint depth_texture, uint32_t width, uint32_t
     g_gl->glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, bytes);
     ok = g_gl->glGetError() == GL_NO_ERROR;
     g_gl->glUseProgram(0);
+    gxm_gl_cache_reset();
 
     if (ok) {
         for (size_t i = 0; i < (size_t)width * height; i++) {
@@ -5677,11 +6160,7 @@ static bool gxm_render_target_depth_copy(SceGxmRenderTarget *rt, uint32_t width,
     g_gl->glUseProgram(0);
     g_gl->glBindTexture(GL_TEXTURE_2D, 0);
     g_gl->glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
-
-    /* Unit 7 was bound behind the texture cache's back. */
-    memset(g_bound_texture, 0, sizeof(g_bound_texture));
-    memset(g_unit_texture_valid, 0, sizeof(g_unit_texture_valid));
-    g_active_texture_unit = UINT_MAX;
+    gxm_gl_cache_reset();
     return true;
 }
 
@@ -5794,6 +6273,7 @@ static bool gxm_stencil_export_read(GLuint depth_texture, uint32_t width, uint32
     g_gl->glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, bytes);
     ok = g_gl->glGetError() == GL_NO_ERROR;
     g_gl->glUseProgram(0);
+    gxm_gl_cache_reset();
 
     if (ok) {
         for (size_t i = 0; i < (size_t)width * height; i++)
@@ -6293,6 +6773,8 @@ EXPORT(SceGxm, 0x8734FF4E, int, sceGxmBeginScene, SceGxmContext *context, unsign
             g_gl->glClearStencil((GLint)bg_stencil);
             g_gl->glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
         }
+        /* Raw state was just written above (and by any depth load blit). */
+        gxm_gl_cache_reset();
     }
 
     return 0;
@@ -8988,34 +9470,102 @@ static void gxm_batch_flush(SceGxmContext *context)
     if (batch->index_count && context->index_arena.buffer) {
         const SceGxmVertexProgram *vp = batch->vertex_program;
         uint64_t commit_started = gxm_time_ns();
+        uint32_t index_draw_offset = batch->index_start;
+        bool use_combined = batch->combined && context->combined_buffer;
+        bool combined_needs_uniform =
+            batch->draw_uniforms && vp && vp->draw_uniform_location >= 0;
 
-        if (vp) {
-            for (unsigned int i = 0; i < vp->streamCount && i < SCE_GXM_MAX_VERTEX_STREAMS; i++) {
-                if (!vp->streams[i].stride)
-                    continue;
-                gxm_arena_commit_batch(&context->stream_arena[i], GL_ARRAY_BUFFER,
-                                       context->stream_arena[i].used);
+        if (use_combined && combined_needs_uniform && !g_gl->glBindBufferRange)
+            use_combined = false;
+
+        if (use_combined) {
+            uint32_t stream_size = context->stream_arena[0].used;
+            uint32_t index_offset = gxm_align_up(stream_size, 4);
+            uint32_t index_size = context->index_arena.used;
+            uint32_t draw_index_offset = gxm_align_up(index_offset + index_size, 4);
+            uint32_t draw_index_size =
+                (batch->draw_uniforms && batch->draws > 1) ? context->draw_index_arena.used : 0;
+            uint32_t uniform_offset = gxm_align_up(draw_index_offset + draw_index_size, 256);
+            uint32_t uniform_size =
+                (batch->draw_uniforms && vp && vp->draw_uniform_location >= 0)
+                    ? context->draw_uniform_arena.used
+                    : 0;
+            uint32_t total = uniform_offset + uniform_size;
+
+            if (context->combined_capacity < total) {
+                uint32_t capacity = context->combined_capacity ? context->combined_capacity : 4096;
+                uint8_t *grown;
+
+                while (capacity < total)
+                    capacity *= 2;
+                grown = realloc(context->combined_stage, capacity);
+                if (grown) {
+                    context->combined_stage = grown;
+                    context->combined_capacity = capacity;
+                }
+            }
+            if (context->combined_stage && context->combined_capacity >= total) {
+                uint8_t *dst = context->combined_stage;
+
+                if (stream_size)
+                    memcpy(dst, context->stream_arena[0].stage, stream_size);
+                if (index_size)
+                    memcpy(dst + index_offset, context->index_arena.stage, index_size);
+                if (draw_index_size)
+                    memcpy(dst + draw_index_offset, context->draw_index_arena.stage,
+                           draw_index_size);
+                if (uniform_size)
+                    memcpy(dst + uniform_offset, context->draw_uniform_arena.stage,
+                           uniform_size);
+
+                gxm_gl_bind_buffer(GL_ARRAY_BUFFER, context->combined_buffer);
+                g_gl->glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)total, dst, GL_STREAM_DRAW);
+                gxm_gl_bind_buffer(GL_ELEMENT_ARRAY_BUFFER, context->combined_buffer);
+                index_draw_offset = index_offset;
+
+                if (uniform_size && g_gl->glBindBufferRange) {
+                    g_gl->glBindBufferRange(GL_UNIFORM_BUFFER, GXM_DRAW_UNIFORM_BINDING,
+                                            context->combined_buffer, (GLintptr)uniform_offset,
+                                            (GLsizeiptr)uniform_size);
+                    g_gl_state.uniform_buffer = UINT_MAX;
+                    g_bound_draw_uniform_block = 0;
+                }
+            } else {
+                use_combined = false;
             }
         }
-        gxm_arena_commit_batch(&context->index_arena, GL_ELEMENT_ARRAY_BUFFER,
-                               context->index_arena.used);
-        if (batch->draw_uniforms && batch->vertex_program &&
-            batch->vertex_program->draw_uniform_location >= 0) {
-            gxm_arena_commit_batch(&context->draw_uniform_arena, GL_UNIFORM_BUFFER,
-                                   context->draw_uniform_arena.used);
-            gxm_arena_commit_batch(&context->draw_index_arena, GL_ARRAY_BUFFER,
-                                   context->draw_index_arena.used);
-            if (g_bound_draw_uniform_block != context->draw_uniform_arena.buffer) {
-                g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, GXM_DRAW_UNIFORM_BINDING,
-                                       context->draw_uniform_arena.buffer);
-                g_bound_draw_uniform_block = context->draw_uniform_arena.buffer;
+
+        if (!use_combined) {
+            if (vp) {
+                for (unsigned int i = 0; i < vp->streamCount && i < SCE_GXM_MAX_VERTEX_STREAMS; i++) {
+                    if (!vp->streams[i].stride)
+                        continue;
+                    gxm_arena_commit_batch(&context->stream_arena[i], GL_ARRAY_BUFFER,
+                                           context->stream_arena[i].used);
+                }
             }
+            gxm_arena_commit_batch(&context->index_arena, GL_ELEMENT_ARRAY_BUFFER,
+                                   context->index_arena.used);
+            if (batch->draw_uniforms && batch->vertex_program &&
+                batch->vertex_program->draw_uniform_location >= 0) {
+                gxm_arena_commit_batch(&context->draw_uniform_arena, GL_UNIFORM_BUFFER,
+                                       context->draw_uniform_arena.used);
+                if (batch->draws > 1) {
+                    gxm_arena_commit_batch(&context->draw_index_arena, GL_ARRAY_BUFFER,
+                                           context->draw_index_arena.used);
+                }
+                if (g_bound_draw_uniform_block != context->draw_uniform_arena.buffer) {
+                    gxm_gl_bind_uniform_block(GXM_DRAW_UNIFORM_BINDING,
+                                              context->draw_uniform_arena.buffer);
+                    g_bound_draw_uniform_block = context->draw_uniform_arena.buffer;
+                }
+            }
+
+            gxm_gl_bind_buffer(GL_ELEMENT_ARRAY_BUFFER, context->index_arena.buffer);
         }
 
         g_profile_commit_ns += gxm_time_ns() - commit_started;
         commit_started = gxm_time_ns();
-
-        g_gl->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, context->index_arena.buffer);
 
         if (gxm_state_trace()) {
             static unsigned int traced;
@@ -9108,10 +9658,29 @@ static void gxm_batch_flush(SceGxmContext *context)
             batch->vertex_program->draw_uniform_location >= 0) {
             GLuint location = (GLuint)batch->vertex_program->draw_uniform_location;
 
-            g_gl->glBindBuffer(GL_ARRAY_BUFFER, context->draw_index_arena.buffer);
-            g_gl->glEnableVertexAttribArray(location);
-            g_gl->glVertexAttribPointer(location, 1, GL_FLOAT, GL_FALSE, sizeof(float),
-                                        (const void *)(uintptr_t)batch->draw_index_start);
+            /*
+             * A single-draw batch only ever selects slot 0, so the vertex
+             * shader can read a zero generic attribute instead of a per-vertex
+             * index buffer. The common UI/sprite batch has exactly one draw
+             * after a texture break, which saves an upload and attribute setup.
+             */
+            if (batch->draws == 1) {
+                gxm_gl_attrib_zero(location);
+            } else {
+                uint32_t draw_index_offset = batch->draw_index_start;
+
+                if (use_combined) {
+                    uint32_t index_offset = gxm_align_up(context->stream_arena[0].used, 4);
+                    draw_index_offset =
+                        gxm_align_up(index_offset + context->index_arena.used, 4);
+                    gxm_gl_attrib_array(location, context->combined_buffer, 1, GL_FLOAT,
+                                        GL_FALSE, (GLsizei)sizeof(float), draw_index_offset);
+                } else {
+                    gxm_gl_attrib_array(location, context->draw_index_arena.buffer, 1, GL_FLOAT,
+                                        GL_FALSE, (GLsizei)sizeof(float),
+                                        batch->draw_index_start);
+                }
+            }
         }
 
         if (batch->fragment_program && batch->fragment_program->uses_texture_barrier) {
@@ -9126,12 +9695,12 @@ static void gxm_batch_flush(SceGxmContext *context)
         if (batch->state.instances > 1 && batch->gl_primitive != GL_POINTS)
             g_gl->glDrawElementsInstanced(batch->gl_primitive, (GLsizei)batch->index_count,
                                           batch->gl_index_type,
-                                          (const void *)(uintptr_t)batch->index_start,
+                                          (const void *)(uintptr_t)index_draw_offset,
                                           (GLsizei)batch->state.instances);
         else
             g_gl->glDrawElements(batch->gl_primitive, (GLsizei)batch->index_count,
                                  batch->gl_index_type,
-                                 (const void *)(uintptr_t)batch->index_start);
+                                 (const void *)(uintptr_t)index_draw_offset);
 
         {
             static unsigned int probe_seq;
@@ -9186,6 +9755,7 @@ static void gxm_batch_flush(SceGxmContext *context)
         context->stream_arena[i].used = 0;
     context->index_arena.used = 0;
     batch->active = false;
+    batch->combined = false;
     gxm_batch_trace_upload();
 }
 
@@ -9205,6 +9775,11 @@ static void gxm_batch_begin(SceGxmContext *context, const GxmLinkedProgram *link
     batch->index_count = 0;
     batch->vertex_count = 0;
     batch->draws = 0;
+    batch->combined = vp && vp->streamCount == 1 && vp->streams[0].stride > 0;
+    if (batch->combined && !context->combined_buffer && g_gl->glGenBuffers)
+        g_gl->glGenBuffers(1, &context->combined_buffer);
+    if (batch->combined && !context->combined_buffer)
+        batch->combined = false;
 
     if (batch->vertex_uniform_size != vertex_uniform_size) {
         free(batch->vertex_uniforms);
@@ -10029,8 +10604,8 @@ static int gxm_draw_common(SceGxmContext *context, SceGxmPrimitiveType primType,
             gxm_arena_append(&context->draw_uniform_arena, context->vertex_block_data, size, size);
             gxm_arena_commit(&context->draw_uniform_arena, GL_UNIFORM_BUFFER, 0, size);
             if (g_bound_draw_uniform_block != context->draw_uniform_arena.buffer) {
-                g_gl->glBindBufferBase(GL_UNIFORM_BUFFER, GXM_DRAW_UNIFORM_BINDING,
-                                       context->draw_uniform_arena.buffer);
+                gxm_gl_bind_uniform_block(GXM_DRAW_UNIFORM_BINDING,
+                                          context->draw_uniform_arena.buffer);
                 g_bound_draw_uniform_block = context->draw_uniform_arena.buffer;
             }
         }
@@ -10046,9 +10621,7 @@ static int gxm_draw_common(SceGxmContext *context, SceGxmPrimitiveType primType,
              * draw's uniforms. A disabled array takes the generic value, which
              * covers every vertex this draw addresses.
              */
-            g_gl->glDisableVertexAttribArray(location);
-            if (g_gl->glVertexAttrib1f)
-                g_gl->glVertexAttrib1f(location, 0.0f);
+            gxm_gl_attrib_zero(location);
         }
 
         wire = gxm_wireframe_indices(primType, indexType, indexData, indexCount, &wire_count);
@@ -10150,6 +10723,7 @@ static int gxm_draw_common(SceGxmContext *context, SceGxmPrimitiveType primType,
 
     can_merge = gxm_batch_matches(context, &state, vertex_uniform_size, fragment_uniform_size,
                                       linked ? linked->sampled_mask : 0xffffffffu);
+
     /* Programmable blending via texture barrier requires a barrier between
        consecutive draws so each draw observes the previous draw's output. */
     if ((context->fragment_program && context->fragment_program->uses_texture_barrier) ||
