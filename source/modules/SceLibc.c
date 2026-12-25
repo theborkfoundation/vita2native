@@ -2048,12 +2048,13 @@ EXPORT(SceLibstdcxx, 0x553e56bd, void, vita_xout_of_range, const char *message)
     abort();
 }
 
-EXPORT(SceLibstdcxx, 0xc9de8208, void, vita_ios_base_clear, void *self, int state, int throw)
-{
-    (void)self;
-    (void)state;
-    (void)throw;
-}
+/*
+ * std::ios_base::clear (0xc9de8208) deliberately has no host stub: a no-op
+ * leaves the stream state at goodbit forever, so std::getline at EOF never
+ * terminates (PCSE01101 spun the loader appending to a string until bad_alloc).
+ * With no host export the loader resolves the NID from the title's libc.suprx,
+ * which implements the real Dinkumware ios_base state update.
+ */
 
 /* ------------------------------------------------------------------------- */
 /* Library declarations                                                      */
