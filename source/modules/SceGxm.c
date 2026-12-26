@@ -4182,20 +4182,37 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
         }
 
         if (layout.has_stencil) {
+            /* With two-sided mode disabled GXM applies the front stencil state
+               to every primitive regardless of winding. Letting GL pick the
+               back state by winding breaks titles that mask with stencil on
+               mixed-winding sprites (Shovel Knight's HUD bar). */
+            bool two_sided = context->two_sided == SCE_GXM_TWO_SIDED_ENABLED;
+            SceGxmStencilFunc back_func =
+                two_sided ? context->back_stencil_func : context->front_stencil_func;
+            unsigned int back_ref =
+                two_sided ? context->back_stencil_ref : context->front_stencil_ref;
+            uint8_t back_compare_mask = two_sided ? context->back_stencil_compare_mask
+                                                  : context->front_stencil_compare_mask;
+            SceGxmStencilOp back_fail =
+                two_sided ? context->back_stencil_fail : context->front_stencil_fail;
+            SceGxmStencilOp back_depth_fail = two_sided ? context->back_stencil_depth_fail
+                                                        : context->front_stencil_depth_fail;
+            SceGxmStencilOp back_pass =
+                two_sided ? context->back_stencil_pass : context->front_stencil_pass;
+            uint8_t back_write_mask = two_sided ? context->back_stencil_write_mask
+                                                : context->front_stencil_write_mask;
+
             gxm_gl_set_stencil(true, gxm_stencil_func_to_gl(context->front_stencil_func),
                                (GLint)context->front_stencil_ref,
                                context->front_stencil_compare_mask,
                                gxm_stencil_op_to_gl(context->front_stencil_fail),
                                gxm_stencil_op_to_gl(context->front_stencil_depth_fail),
                                gxm_stencil_op_to_gl(context->front_stencil_pass),
-                               context->front_stencil_write_mask,
-                               gxm_stencil_func_to_gl(context->back_stencil_func),
-                               (GLint)context->back_stencil_ref,
-                               context->back_stencil_compare_mask,
-                               gxm_stencil_op_to_gl(context->back_stencil_fail),
-                               gxm_stencil_op_to_gl(context->back_stencil_depth_fail),
-                               gxm_stencil_op_to_gl(context->back_stencil_pass),
-                               context->back_stencil_write_mask);
+                               context->front_stencil_write_mask, gxm_stencil_func_to_gl(back_func),
+                               (GLint)back_ref, back_compare_mask,
+                               gxm_stencil_op_to_gl(back_fail),
+                               gxm_stencil_op_to_gl(back_depth_fail),
+                               gxm_stencil_op_to_gl(back_pass), back_write_mask);
         } else {
             gxm_gl_set_stencil(false, GL_ALWAYS, 0, 0, GL_KEEP, GL_KEEP, GL_KEEP, 0, GL_ALWAYS,
                                0, 0, GL_KEEP, GL_KEEP, GL_KEEP, 0);
