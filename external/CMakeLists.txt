@@ -32,6 +32,14 @@ set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
 set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(Vita3K/external/glslang EXCLUDE_FROM_ALL)
 
+# Zig 0.17's clang spends ~15 GiB of RSS emitting full DWARF for this one
+# generated SPIR-V table file (OOM-killed on a 15 GiB host). Line tables keep
+# backtraces usable without the blowup (~0.5 GiB).
+set_property(SOURCE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vita3K/external/glslang/SPIRV/doc.cpp"
+    TARGET_DIRECTORY glslang
+    APPEND PROPERTY COMPILE_OPTIONS "-gline-tables-only")
+
 set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
 set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 set(SPIRV_CROSS_ENABLE_HLSL OFF CACHE BOOL "" FORCE)
