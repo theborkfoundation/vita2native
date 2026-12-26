@@ -485,6 +485,179 @@ EXPORT(SceNpCommerce2, 0xB99958AE, int, sceNpCommerce2Term, void)
     return 0;
 }
 
+/* ------------------------------------------------------------ SceNpTus */
+
+/*
+ * Title User Storage is an online service. Initialisation has to succeed
+ * because titles call it unconditionally from the save-data startup path and
+ * assert when it fails (Shovel Knight aborts in ycUserOnlineStorage.cpp:147).
+ * Requests and contexts get harmless non-negative ids; reads report "not
+ * found" so callers take their offline path instead of using uninitialised
+ * buffers.
+ */
+#define SCE_NP_TUS_ERROR_NOT_FOUND 0x8055084a
+
+EXPORT(SceNpTus, 0xB2141F8D, int, sceNpTusInit, void)
+{
+    NP_LOG("sceNpTusInit");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x7EDC33B3, int, sceNpTusTerm, void)
+{
+    NP_LOG("sceNpTusTerm");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0xF1D9529E, int, sceNpTusCreateTitleCtx, const void *comm_id,
+       const void *comm_signature, const void *np_id)
+{
+    (void)comm_id;
+    (void)comm_signature;
+    (void)np_id;
+
+    NP_LOG("sceNpTusCreateTitleCtx");
+    return 1;
+}
+
+EXPORT(SceNpTus, 0xD53D3692, int, sceNpTusDeleteTitleCtx, int title_ctx_id)
+{
+    (void)title_ctx_id;
+    NP_LOG("sceNpTusDeleteTitleCtx");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x99DC7420, int, sceNpTusCreateRequest, int title_ctx_id)
+{
+    (void)title_ctx_id;
+    NP_LOG("sceNpTusCreateRequest");
+    return 1;
+}
+
+EXPORT(SceNpTus, 0xB46B5D7F, int, sceNpTusDeleteRequest, int request_id)
+{
+    (void)request_id;
+    NP_LOG("sceNpTusDeleteRequest");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x33E29819, int, sceNpTusSetData, int request_id, int title_ctx_id,
+       const void *np_id, const void *data, uint32_t data_size)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)np_id;
+    (void)data;
+    (void)data_size;
+
+    NP_LOG("sceNpTusSetData");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x6A175F75, int, sceNpTusSetDataVUser, int request_id, int title_ctx_id,
+       const void *vuser, const void *data, uint32_t data_size)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)vuser;
+    (void)data;
+    (void)data_size;
+
+    NP_LOG("sceNpTusSetDataVUser");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x9677BDD6, int, sceNpTusGetData, int request_id, int title_ctx_id,
+       const void *np_id, void *data, uint32_t *data_size)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)np_id;
+    (void)data;
+    (void)data_size;
+
+    NP_LOG("sceNpTusGetData");
+    return SCE_NP_TUS_ERROR_NOT_FOUND;
+}
+
+EXPORT(SceNpTus, 0xCCB9E791, int, sceNpTusGetDataVUser, int request_id, int title_ctx_id,
+       const void *vuser, void *data, uint32_t *data_size)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)vuser;
+    (void)data;
+    (void)data_size;
+
+    NP_LOG("sceNpTusGetDataVUser");
+    return SCE_NP_TUS_ERROR_NOT_FOUND;
+}
+
+EXPORT(SceNpTus, 0xA3F00EE6, int, sceNpTusSetMultiSlotVariable, int request_id,
+       int title_ctx_id, const void *np_id, uint32_t slot_id, const void *variable)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)np_id;
+    (void)slot_id;
+    (void)variable;
+
+    NP_LOG("sceNpTusSetMultiSlotVariable");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x9A1E4472, int, sceNpTusSetMultiSlotVariableVUser, int request_id,
+       int title_ctx_id, const void *vuser, uint32_t slot_id, const void *variable)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)vuser;
+    (void)slot_id;
+    (void)variable;
+
+    NP_LOG("sceNpTusSetMultiSlotVariableVUser");
+    return 0;
+}
+
+EXPORT(SceNpTus, 0x5EB05C7A, int, sceNpTusGetMultiSlotVariable, int request_id,
+       int title_ctx_id, const void *np_id, uint32_t slot_id, void *variable)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)np_id;
+    (void)slot_id;
+    (void)variable;
+
+    NP_LOG("sceNpTusGetMultiSlotVariable");
+    return SCE_NP_TUS_ERROR_NOT_FOUND;
+}
+
+EXPORT(SceNpTus, 0xFE92D6CB, int, sceNpTusGetMultiSlotVariableVUser, int request_id,
+       int title_ctx_id, const void *vuser, uint32_t slot_id, void *variable)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)vuser;
+    (void)slot_id;
+    (void)variable;
+
+    NP_LOG("sceNpTusGetMultiSlotVariableVUser");
+    return SCE_NP_TUS_ERROR_NOT_FOUND;
+}
+
+EXPORT(SceNpTus, 0xD8D5CABA, int, sceNpTssGetData, int request_id, int title_ctx_id,
+       const void *np_id, void *data, uint32_t *data_size)
+{
+    (void)request_id;
+    (void)title_ctx_id;
+    (void)np_id;
+    (void)data;
+    (void)data_size;
+
+    NP_LOG("sceNpTssGetData");
+    return SCE_NP_TUS_ERROR_NOT_FOUND;
+}
+
 /* ----------------------------------------------------- SceLiveAreaUtil */
 
 EXPORT(SceLiveAreaUtil, 0xD330285D, int, sceLiveAreaUpdateFrameAsync, void)
@@ -500,5 +673,6 @@ DECLARE_LIBRARY(SceNpBasic, 0x605BA760);
 DECLARE_LIBRARY(SceNpScore, 0x75F052DB);
 DECLARE_LIBRARY(SceNpActivity, 0xFEF492ED);
 DECLARE_LIBRARY(SceNpTrophy, 0x4332C10D);
+DECLARE_LIBRARY(SceNpTus, 0xAE84BDEA);
 DECLARE_LIBRARY(SceNearUtil, 0x560D1608);
 DECLARE_LIBRARY(SceLiveAreaUtil, 0x5303CB07);

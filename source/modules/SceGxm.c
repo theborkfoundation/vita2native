@@ -124,6 +124,7 @@ typedef struct {
     uint32_t surface_height;
     const SceGxmDepthStencilSurface *ds_surface;
     SceGxmViewportMode viewport_enable;
+    bool viewport_defined;
     float viewport_x_offset, viewport_x_scale;
     float viewport_y_offset, viewport_y_scale;
     float viewport_z_offset, viewport_z_scale;
@@ -357,6 +358,7 @@ typedef struct SceGxmContext {
     float viewport_y_offset, viewport_y_scale;
     float viewport_z_offset, viewport_z_scale;
     SceGxmViewportMode viewport_enable;
+    bool viewport_defined;
     SceGxmRegionClipMode region_clip_mode;
     unsigned int region_clip_xmin, region_clip_ymin;
     unsigned int region_clip_xmax, region_clip_ymax;
@@ -670,6 +672,7 @@ typedef struct {
     float viewport_y_offset, viewport_y_scale;
     float viewport_z_offset, viewport_z_scale;
     SceGxmViewportMode viewport_enable;
+    bool viewport_defined;
     SceGxmRegionClipMode region_clip_mode;
     unsigned int region_clip_xmin, region_clip_ymin, region_clip_xmax, region_clip_ymax;
     SceGxmCullMode cull_mode;
@@ -3786,12 +3789,28 @@ static void gxm_apply_viewport(SceGxmContext *context)
     float sy = rt ? (float)rt->render_height / (float)rt->params.height : 1.0f;
 
     if (context->viewport_enable == SCE_GXM_VIEWPORT_ENABLED) {
-        float ymin = context->viewport_y_offset + context->viewport_y_scale;
-        float ymax = context->viewport_y_offset - context->viewport_y_scale - 1.0f;
-        float x = (context->viewport_x_offset - fabsf(context->viewport_x_scale)) * sx;
+        float x_offset = context->viewport_x_offset;
+        float x_scale = context->viewport_x_scale;
+        float y_offset = context->viewport_y_offset;
+        float y_scale = context->viewport_y_scale;
+
+        if (!context->viewport_defined) {
+            /* Guest-space target size: sx/sy then map it to the scaled FBO. */
+            uint32_t logical_width = rt ? rt->params.width : 960;
+            uint32_t logical_height = rt ? rt->params.height : 544;
+
+            x_offset = (float)logical_width * 0.5f;
+            x_scale = (float)logical_width * 0.5f;
+            y_offset = (float)logical_height * 0.5f;
+            y_scale = -(float)logical_height * 0.5f;
+        }
+
+        float ymin = y_offset + y_scale;
+        float ymax = y_offset - y_scale - 1.0f;
+        float x = (x_offset - fabsf(x_scale)) * sx;
         float y = (ymin < ymax ? ymin : ymax) * sy;
-        float w = fabsf(2.0f * context->viewport_x_scale) * sx;
-        float h = fabsf(2.0f * context->viewport_y_scale) * sy;
+        float w = fabsf(2.0f * x_scale) * sx;
+        float h = fabsf(2.0f * y_scale) * sy;
         int ix = (int)(x + (x < 0.0f ? -0.5f : 0.5f));
         int iy = (int)(y + (y < 0.0f ? -0.5f : 0.5f));
         int iw = (int)(w + 0.5f);
@@ -3807,9 +3826,7 @@ static void gxm_apply_viewport(SceGxmContext *context)
 
             if (logged++ < 16)
                 LOG("SceGxm viewport: guest off=%.1f,%.1f scale=%.1f,%.1f -> gl %d,%d %dx%d (rt %ux%u)",
-                    context->viewport_x_offset, context->viewport_y_offset,
-                    context->viewport_x_scale, context->viewport_y_scale, ix, iy, iw, ih, width,
-                    height);
+                    x_offset, y_offset, x_scale, y_scale, ix, iy, iw, ih, width, height);
         }
     } else {
         gxm_gl_set_viewport(0, 0, (GLsizei)width, (GLsizei)height);
@@ -4378,9 +4395,11 @@ static void gxm_context_init_defaults(SceGxmContext *ctx, bool deferred)
     ctx->back_stencil_compare_mask = 0xFF;
     ctx->back_stencil_write_mask = 0xFF;
 
-    /* Defaults matching a 960x544 full-surface viewport. Applications normally
-     * call sceGxmSetDefaultRegionClipAndViewport right after BeginScene. */
+    /* Until a title sets one explicitly the viewport tracks the bound render
+     * target's full surface: Shovel Knight renders its 800x480 pass without
+     * importing sceGxmSetViewport, and a fixed 960x544 default clips it. */
     ctx->viewport_enable = SCE_GXM_VIEWPORT_ENABLED;
+    ctx->viewport_defined = false;
     ctx->viewport_x_offset = 480.0f;
     ctx->viewport_x_scale = 480.0f;
     ctx->viewport_y_offset = 272.0f;
@@ -5298,6 +5317,7 @@ static void gxm_set_viewport(SceGxmContext *context, float x_offset, float x_sca
     context->viewport_z_offset = z_offset;
     context->viewport_z_scale = z_scale;
     context->viewport_enable = SCE_GXM_VIEWPORT_ENABLED;
+    context->viewport_defined = true;
 }
 EXPORT_FUNC(SceGxm, 0x3EB3380B, gxm_set_viewport);
 
@@ -5328,6 +5348,7 @@ EXPORT(SceGxm, 0x60CF708E, void, sceGxmSetDefaultRegionClipAndViewport, SceGxmCo
     context->viewport_y_scale = -0.5f * (1.0f + (float)yMax);
     context->viewport_z_scale = 0.5f;
     context->viewport_enable = SCE_GXM_VIEWPORT_ENABLED;
+    context->viewport_defined = true;
 
     context->region_clip_mode = SCE_GXM_REGION_CLIP_OUTSIDE;
     context->region_clip_xmin = 0;
@@ -8551,6 +8572,7 @@ static int gxm_record_draw(SceGxmContext *context, SceGxmPrimitiveType primType,
     draw->viewport_z_offset = context->viewport_z_offset;
     draw->viewport_z_scale = context->viewport_z_scale;
     draw->viewport_enable = context->viewport_enable;
+    draw->viewport_defined = context->viewport_defined;
     draw->region_clip_mode = context->region_clip_mode;
     draw->region_clip_xmin = context->region_clip_xmin;
     draw->region_clip_ymin = context->region_clip_ymin;
@@ -8647,6 +8669,7 @@ static void gxm_apply_draw_command(SceGxmContext *context, const GxmDrawCommand 
     context->viewport_z_offset = draw->viewport_z_offset;
     context->viewport_z_scale = draw->viewport_z_scale;
     context->viewport_enable = draw->viewport_enable;
+    context->viewport_defined = draw->viewport_defined;
     context->region_clip_mode = draw->region_clip_mode;
     context->region_clip_xmin = draw->region_clip_xmin;
     context->region_clip_ymin = draw->region_clip_ymin;
@@ -8720,6 +8743,7 @@ static void gxm_fill_draw_state(SceGxmContext *context, GLuint program,
                                 : 544;
     state->ds_surface = context->ds_surface;
     state->viewport_enable = context->viewport_enable;
+    state->viewport_defined = context->viewport_defined;
     state->viewport_x_offset = context->viewport_x_offset;
     state->viewport_x_scale = context->viewport_x_scale;
     state->viewport_y_offset = context->viewport_y_offset;
@@ -8831,6 +8855,7 @@ static bool gxm_batch_matches(SceGxmContext *context, const GxmDrawState *state,
                  batch->state.instances != state->instances)
             g_batch_break_prim++;
         else if (batch->state.viewport_enable != state->viewport_enable ||
+                 batch->state.viewport_defined != state->viewport_defined ||
                  batch->state.viewport_x_offset != state->viewport_x_offset ||
                  batch->state.viewport_x_scale != state->viewport_x_scale ||
                  batch->state.viewport_y_offset != state->viewport_y_offset ||
