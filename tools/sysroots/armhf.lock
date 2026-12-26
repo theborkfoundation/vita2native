@@ -13,9 +13,9 @@ libatomic1 14.2.0-19 pool/main/g/gcc-14/libatomic1_14.2.0-19_armhf.deb
 libblkid-dev 2.41.5-0+deb13u1 pool/main/u/util-linux/libblkid-dev_2.41.5-0+deb13u1_armhf.deb
 libblkid1 2.41.5-0+deb13u1 pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_armhf.deb
 libbsd0 0.12.2-2 pool/main/libb/libbsd/libbsd0_0.12.2-2_armhf.deb
-libc-dev-bin 2.41-12+deb13u4 pool/main/g/glibc/libc-dev-bin_2.41-12+deb13u4_armhf.deb
-libc6 2.41-12+deb13u4 pool/main/g/glibc/libc6_2.41-12+deb13u4_armhf.deb
-libc6-dev 2.41-12+deb13u4 pool/main/g/glibc/libc6-dev_2.41-12+deb13u4_armhf.deb
+libc-dev-bin 2.41-12+deb13u5 pool/main/g/glibc/libc-dev-bin_2.41-12+deb13u5_armhf.deb
+libc6 2.41-12+deb13u5 pool/main/g/glibc/libc6_2.41-12+deb13u5_armhf.deb
+libc6-dev 2.41-12+deb13u5 pool/main/g/glibc/libc6-dev_2.41-12+deb13u5_armhf.deb
 libcap-dev 1:2.75-10+deb13u1+b3 pool/main/libc/libcap2/libcap-dev_2.75-10+deb13u1+b3_armhf.deb
 libcap2 1:2.75-10+deb13u1+b3 pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_armhf.deb
 libcrypt-dev 1:4.4.38-1 pool/main/libx/libxcrypt/libcrypt-dev_4.4.38-1_armhf.deb
@@ -40,7 +40,7 @@ libegl-dev 1.7.0-1+b2 pool/main/libg/libglvnd/libegl-dev_1.7.0-1+b2_armhf.deb
 libegl-mesa0 25.0.7-2+deb13u1 pool/main/m/mesa/libegl-mesa0_25.0.7-2+deb13u1_armhf.deb
 libegl1 1.7.0-1+b2 pool/main/libg/libglvnd/libegl1_1.7.0-1+b2_armhf.deb
 libelf1t64 0.192-4 pool/main/e/elfutils/libelf1t64_0.192-4_armhf.deb
-libexpat1 2.8.3-1~deb13u1 pool/main/e/expat/libexpat1_2.8.3-1~deb13u1_armhf.deb
+libexpat1 2.9.0-1~deb13u1 pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_armhf.deb
 libffi-dev 3.4.8-2 pool/main/libf/libffi/libffi-dev_3.4.8-2_armhf.deb
 libffi8 3.4.8-2 pool/main/libf/libffi/libffi8_3.4.8-2_armhf.deb
 libflac14 1.5.0+ds-2 pool/main/f/flac/libflac14_1.5.0+ds-2_armhf.deb
@@ -70,7 +70,7 @@ libibus-1.0-dev 1.5.32-2 pool/main/i/ibus/libibus-1.0-dev_1.5.32-2_armhf.deb
 libice-dev 2:1.1.1-1 pool/main/libi/libice/libice-dev_1.1.1-1_armhf.deb
 libice6 2:1.1.1-1 pool/main/libi/libice/libice6_1.1.1-1_armhf.deb
 libllvm19 1:19.1.7-3+b1 pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_armhf.deb
-liblzma5 5.8.1-1+deb13u1 pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u1_armhf.deb
+liblzma5 5.8.1-1+deb13u2 pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_armhf.deb
 libmd0 1.1.0-2+b1 pool/main/libm/libmd/libmd0_1.1.0-2+b1_armhf.deb
 libmount-dev 2.41.5-0+deb13u1 pool/main/u/util-linux/libmount-dev_2.41.5-0+deb13u1_armhf.deb
 libmount1 2.41.5-0+deb13u1 pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_armhf.deb
@@ -80,11 +80,11 @@ libogg0 1.3.5-3+b2 pool/main/libo/libogg/libogg0_1.3.5-3+b2_armhf.deb
 libopus0 1.5.2-2 pool/main/o/opus/libopus0_1.5.2-2_armhf.deb
 libpciaccess-dev 0.17-3+b3 pool/main/libp/libpciaccess/libpciaccess-dev_0.17-3+b3_armhf.deb
 libpciaccess0 0.17-3+b3 pool/main/libp/libpciaccess/libpciaccess0_0.17-3+b3_armhf.deb
-libpcre2-16-0 10.46-1~deb13u2 pool/main/p/pcre2/libpcre2-16-0_10.46-1~deb13u2_armhf.deb
-libpcre2-32-0 10.46-1~deb13u2 pool/main/p/pcre2/libpcre2-32-0_10.46-1~deb13u2_armhf.deb
-libpcre2-8-0 10.46-1~deb13u2 pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u2_armhf.deb
-libpcre2-dev 10.46-1~deb13u2 pool/main/p/pcre2/libpcre2-dev_10.46-1~deb13u2_armhf.deb
-libpcre2-posix3 10.46-1~deb13u2 pool/main/p/pcre2/libpcre2-posix3_10.46-1~deb13u2_armhf.deb
+libpcre2-16-0 10.46-1~deb13u3 pool/main/p/pcre2/libpcre2-16-0_10.46-1~deb13u3_armhf.deb
+libpcre2-32-0 10.46-1~deb13u3 pool/main/p/pcre2/libpcre2-32-0_10.46-1~deb13u3_armhf.deb
+libpcre2-8-0 10.46-1~deb13u3 pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_armhf.deb
+libpcre2-dev 10.46-1~deb13u3 pool/main/p/pcre2/libpcre2-dev_10.46-1~deb13u3_armhf.deb
+libpcre2-posix3 10.46-1~deb13u3 pool/main/p/pcre2/libpcre2-posix3_10.46-1~deb13u3_armhf.deb
 libpulse-dev 17.0+dfsg1-2+b1 pool/main/p/pulseaudio/libpulse-dev_17.0+dfsg1-2+b1_armhf.deb
 libpulse-mainloop-glib0 17.0+dfsg1-2+b1 pool/main/p/pulseaudio/libpulse-mainloop-glib0_17.0+dfsg1-2+b1_armhf.deb
 libpulse0 17.0+dfsg1-2+b1 pool/main/p/pulseaudio/libpulse0_17.0+dfsg1-2+b1_armhf.deb
@@ -167,7 +167,7 @@ libxxf86vm-dev 1:1.1.4-1+b4 pool/main/libx/libxxf86vm/libxxf86vm-dev_1.1.4-1+b4_
 libxxf86vm1 1:1.1.4-1+b4 pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b4_armhf.deb
 libz3-4 4.13.3-1 pool/main/z/z3/libz3-4_4.13.3-1_armhf.deb
 libzstd1 1.5.7+dfsg-1 pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_armhf.deb
-linux-libc-dev 6.12.107-1 pool/main/l/linux/linux-libc-dev_6.12.107-1_all.deb
+linux-libc-dev 6.12.117-1 pool/main/l/linux/linux-libc-dev_6.12.117-1_all.deb
 mesa-libgallium 25.0.7-2+deb13u1 pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_armhf.deb
 native-architecture 0.2.6 pool/main/a/architecture-properties/native-architecture_0.2.6_all.deb
 rpcsvc-proto 1.4.3-1 pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1_armhf.deb
@@ -180,5 +180,5 @@ x11proto-xf86vidmode-dev 2024.1-1 pool/main/x/xorgproto/x11proto-xf86vidmode-dev
 xkb-data 2.42-1 pool/main/x/xkeyboard-config/xkb-data_2.42-1_all.deb
 xorg-sgml-doctools 1:1.11-1.1 pool/main/x/xorg-sgml-doctools/xorg-sgml-doctools_1.11-1.1_all.deb
 xtrans-dev 1.4.0-1 pool/main/x/xtrans/xtrans-dev_1.4.0-1_all.deb
-zlib1g 1:1.3.dfsg+really1.3.1-1+b1 pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+b1_armhf.deb
-zlib1g-dev 1:1.3.dfsg+really1.3.1-1+b1 pool/main/z/zlib/zlib1g-dev_1.3.dfsg+really1.3.1-1+b1_armhf.deb
+zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_armhf.deb
+zlib1g-dev 1:1.3.dfsg+really1.3.1-1+deb13u1 pool/main/z/zlib/zlib1g-dev_1.3.dfsg+really1.3.1-1+deb13u1_armhf.deb
