@@ -4029,6 +4029,47 @@ static int gxm_force_blend(void)
 static GxmDsLayout gxm_ds_layout(SceGxmDepthStencilFormat format);
 static int gxm_state_trace(void);
 
+static void gxm_bind_vertex_attributes(SceGxmContext *context, const SceGxmVertexProgram *vp,
+                                       const uint32_t *stream_starts,
+                                       const uint32_t *combined_offsets)
+{
+    for (unsigned int i = 0; i < vp->attributeCount; i++) {
+        const SceGxmVertexAttribute *a = &vp->attributes[i];
+        const SceGxmVertexStream *s;
+        int location;
+        GxmStream *stream;
+        GLenum type;
+        GLuint buffer;
+        uintptr_t offset;
+
+        if (a->streamIndex >= vp->streamCount ||
+            a->streamIndex >= SCE_GXM_MAX_VERTEX_STREAMS)
+            continue;
+
+        location = vita3k_gxm_get_attribute_location(vp->programId->programHeader, a->regIndex);
+        s = &vp->streams[a->streamIndex];
+        stream = &context->streams[a->streamIndex];
+        if (location < 0)
+            continue;
+
+        if (!stream->data || !s->stride)
+            continue;
+
+        type = gxm_attribute_type((SceGxmAttributeFormat)a->format);
+        if (combined_offsets) {
+            buffer = context->combined_buffer;
+            offset = (uintptr_t)combined_offsets[a->streamIndex] +
+                     (stream_starts ? stream_starts[a->streamIndex] : 0) + a->offset;
+        } else {
+            buffer = context->stream_arena[a->streamIndex].buffer;
+            offset = (stream_starts ? stream_starts[a->streamIndex] : 0) + a->offset;
+        }
+        gxm_gl_attrib_array((GLuint)location, buffer, a->componentCount, type,
+                            gxm_attribute_normalized((SceGxmAttributeFormat)a->format),
+                            (GLsizei)s->stride, offset);
+    }
+}
+
 static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *linked,
                            const SceGxmFragmentProgram *fp, const uint32_t *stream_starts)
 {
@@ -4268,38 +4309,11 @@ static void gxm_flush_state(SceGxmContext *context, const GxmLinkedProgram *link
     prof = gxm_time_ns();
 
     /* Vertex attributes read from the per-stream arenas; stream_starts are the
-       byte offsets that batch vertex 0 was written to. */
-    if (vp && stream_starts) {
-        for (unsigned int i = 0; i < vp->attributeCount; i++) {
-            const SceGxmVertexAttribute *a = &vp->attributes[i];
-            const SceGxmVertexStream *s;
-            int location;
-            GxmStream *stream;
-            GLenum type;
-
-            if (a->streamIndex >= vp->streamCount ||
-                a->streamIndex >= SCE_GXM_MAX_VERTEX_STREAMS)
-                continue;
-
-            location = vita3k_gxm_get_attribute_location(vp->programId->programHeader, a->regIndex);
-            s = &vp->streams[a->streamIndex];
-            stream = &context->streams[a->streamIndex];
-            if (location < 0)
-                continue;
-
-            if (!stream->data || !s->stride)
-                continue;
-
-            type = gxm_attribute_type((SceGxmAttributeFormat)a->format);
-            gxm_gl_attrib_array((GLuint)location,
-                                context->batch.combined && context->combined_buffer
-                                    ? context->combined_buffer
-                                    : context->stream_arena[a->streamIndex].buffer,
-                                a->componentCount, type,
-                                gxm_attribute_normalized((SceGxmAttributeFormat)a->format),
-                                (GLsizei)s->stride, stream_starts[a->streamIndex] + a->offset);
-        }
-    }
+       byte offsets that batch vertex 0 was written to. Combined batches bind
+       their attributes in gxm_batch_flush, once the per-stream regions in the
+       combined buffer are known. */
+    if (vp && stream_starts && !(context->batch.combined && context->combined_buffer))
+        gxm_bind_vertex_attributes(context, vp, stream_starts, NULL);
 
     g_profile_attrib_ns += gxm_time_ns() - prof;
 }
@@ -9513,6 +9527,7 @@ static void gxm_batch_flush(SceGxmContext *context)
         const SceGxmVertexProgram *vp = batch->vertex_program;
         uint64_t commit_started = gxm_time_ns();
         uint32_t index_draw_offset = batch->index_start;
+        uint32_t combined_draw_index_offset = 0;
         bool use_combined = batch->combined && context->combined_buffer;
         bool combined_needs_uniform =
             batch->draw_uniforms && vp && vp->draw_uniform_location >= 0;
@@ -9521,18 +9536,34 @@ static void gxm_batch_flush(SceGxmContext *context)
             use_combined = false;
 
         if (use_combined) {
-            uint32_t stream_size = context->stream_arena[0].used;
-            uint32_t index_offset = gxm_align_up(stream_size, 4);
+            uint32_t stream_offsets[SCE_GXM_MAX_VERTEX_STREAMS] = { 0 };
+            uint32_t cursor = 0;
+            uint32_t index_offset;
             uint32_t index_size = context->index_arena.used;
-            uint32_t draw_index_offset = gxm_align_up(index_offset + index_size, 4);
             uint32_t draw_index_size =
                 (batch->draw_uniforms && batch->draws > 1) ? context->draw_index_arena.used : 0;
-            uint32_t uniform_offset = gxm_align_up(draw_index_offset + draw_index_size, 256);
+            uint32_t uniform_offset;
             uint32_t uniform_size =
                 (batch->draw_uniforms && vp && vp->draw_uniform_location >= 0)
                     ? context->draw_uniform_arena.used
                     : 0;
-            uint32_t total = uniform_offset + uniform_size;
+            uint32_t total;
+
+            if (vp) {
+                for (unsigned int i = 0;
+                     i < vp->streamCount && i < SCE_GXM_MAX_VERTEX_STREAMS; i++) {
+                    if (!vp->streams[i].stride)
+                        continue;
+                    cursor = gxm_align_up(cursor, 4);
+                    stream_offsets[i] = cursor;
+                    cursor += context->stream_arena[i].used;
+                }
+            }
+            index_offset = gxm_align_up(cursor, 4);
+            combined_draw_index_offset = gxm_align_up(index_offset + index_size, 4);
+            uniform_offset =
+                gxm_align_up(combined_draw_index_offset + draw_index_size, 256);
+            total = uniform_offset + uniform_size;
 
             if (context->combined_capacity < total) {
                 uint32_t capacity = context->combined_capacity ? context->combined_capacity : 4096;
@@ -9549,12 +9580,20 @@ static void gxm_batch_flush(SceGxmContext *context)
             if (context->combined_stage && context->combined_capacity >= total) {
                 uint8_t *dst = context->combined_stage;
 
-                if (stream_size)
-                    memcpy(dst, context->stream_arena[0].stage, stream_size);
+                if (vp) {
+                    for (unsigned int i = 0;
+                         i < vp->streamCount && i < SCE_GXM_MAX_VERTEX_STREAMS; i++) {
+                        uint32_t size = context->stream_arena[i].used;
+
+                        if (vp->streams[i].stride && size)
+                            memcpy(dst + stream_offsets[i], context->stream_arena[i].stage,
+                                   size);
+                    }
+                }
                 if (index_size)
                     memcpy(dst + index_offset, context->index_arena.stage, index_size);
                 if (draw_index_size)
-                    memcpy(dst + draw_index_offset, context->draw_index_arena.stage,
+                    memcpy(dst + combined_draw_index_offset, context->draw_index_arena.stage,
                            draw_index_size);
                 if (uniform_size)
                     memcpy(dst + uniform_offset, context->draw_uniform_arena.stage,
@@ -9571,6 +9610,12 @@ static void gxm_batch_flush(SceGxmContext *context)
                                             (GLsizeiptr)uniform_size);
                     g_gl_state.uniform_buffer = UINT_MAX;
                     g_bound_draw_uniform_block = 0;
+                }
+                if (vp) {
+                    uint64_t attrib_started = gxm_time_ns();
+
+                    gxm_bind_vertex_attributes(context, vp, batch->stream_start, stream_offsets);
+                    g_profile_attrib_ns += gxm_time_ns() - attrib_started;
                 }
             } else {
                 use_combined = false;
@@ -9604,6 +9649,12 @@ static void gxm_batch_flush(SceGxmContext *context)
             }
 
             gxm_gl_bind_buffer(GL_ELEMENT_ARRAY_BUFFER, context->index_arena.buffer);
+            if (vp && batch->combined) {
+                uint64_t attrib_started = gxm_time_ns();
+
+                gxm_bind_vertex_attributes(context, vp, batch->stream_start, NULL);
+                g_profile_attrib_ns += gxm_time_ns() - attrib_started;
+            }
         }
 
         g_profile_commit_ns += gxm_time_ns() - commit_started;
@@ -9712,9 +9763,7 @@ static void gxm_batch_flush(SceGxmContext *context)
                 uint32_t draw_index_offset = batch->draw_index_start;
 
                 if (use_combined) {
-                    uint32_t index_offset = gxm_align_up(context->stream_arena[0].used, 4);
-                    draw_index_offset =
-                        gxm_align_up(index_offset + context->index_arena.used, 4);
+                    draw_index_offset = combined_draw_index_offset;
                     gxm_gl_attrib_array(location, context->combined_buffer, 1, GL_FLOAT,
                                         GL_FALSE, (GLsizei)sizeof(float), draw_index_offset);
                 } else {
@@ -9817,7 +9866,22 @@ static void gxm_batch_begin(SceGxmContext *context, const GxmLinkedProgram *link
     batch->index_count = 0;
     batch->vertex_count = 0;
     batch->draws = 0;
-    batch->combined = vp && vp->streamCount == 1 && vp->streams[0].stride > 0;
+    batch->combined = vp && vp->streamCount > 0 &&
+                      vp->streamCount <= SCE_GXM_MAX_VERTEX_STREAMS;
+    if (batch->combined) {
+        bool any_stream = false;
+
+        for (unsigned int i = 0; i < vp->streamCount; i++) {
+            if (vp->streams[i].stride) {
+                any_stream = true;
+                break;
+            }
+        }
+        batch->combined = any_stream;
+    }
+    if (batch->combined && vp->draw_uniform_location >= 0 && vertex_uniform_size > 0 &&
+        !g_gl->glBindBufferRange)
+        batch->combined = false;
     if (batch->combined && !context->combined_buffer && g_gl->glGenBuffers)
         g_gl->glGenBuffers(1, &context->combined_buffer);
     if (batch->combined && !context->combined_buffer)
