@@ -667,10 +667,26 @@ static void *guest_heap_resize(void *block, size_t size)
         return realloc(block, size);
 
     pthread_mutex_lock(&g_guest_heap_lock);
-    block = vita_mspace_realloc(mspace, block, size);
+    void *resized = vita_mspace_realloc(mspace, block, size);
     pthread_mutex_unlock(&g_guest_heap_lock);
 
-    return block;
+    if (resized)
+        return resized;
+
+    /* The owning arena could not satisfy the resize (for example a block
+       near the end of a filled arena). Allocate elsewhere or grow the heap,
+       then copy the payload; realloc failure must not discard the block. */
+    {
+        size_t old_size = vita_mspace_usable_size(mspace, block);
+        void *fresh = guest_heap_alloc(size, 0);
+
+        if (!fresh)
+            return NULL;
+        if (old_size)
+            memcpy(fresh, block, old_size < size ? old_size : size);
+        guest_heap_release(block);
+        return fresh;
+    }
 }
 
 EXPORT(SceLibc, 0x775a0cb2, void *, vita_malloc, size_t size)
