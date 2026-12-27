@@ -8082,7 +8082,12 @@ EXPORT(SceGxm, 0xFC943596, int, sceGxmTextureSetFormat, SceGxmTexture *texture,
 EXPORT(SceGxm, 0x416764E3, int, sceGxmTextureSetMinFilter, SceGxmTexture *texture,
        SceGxmTextureFilter minFilter)
 {
-    ((SceGxmTextureInner *)texture)->min_filter = minFilter;
+    SceGxmTextureInner *inner = (SceGxmTextureInner *)texture;
+
+    /* Stride bits share these fields on LINEAR_STRIDED textures. */
+    if (gxm_texture_get_type(inner) == SCE_GXM_TEXTURE_LINEAR_STRIDED)
+        return SCE_GXM_ERROR_UNSUPPORTED;
+    inner->min_filter = minFilter;
     return 0;
 }
 
@@ -8096,7 +8101,11 @@ EXPORT(SceGxm, 0xFA695FD7, int, sceGxmTextureSetMagFilter, SceGxmTexture *textur
 EXPORT(SceGxm, 0x1CA9FE0B, int, sceGxmTextureSetMipFilter, SceGxmTexture *texture,
        SceGxmTextureMipFilter mipFilter)
 {
-    ((SceGxmTextureInner *)texture)->mip_filter = mipFilter ? 1 : 0;
+    SceGxmTextureInner *inner = (SceGxmTextureInner *)texture;
+
+    if (gxm_texture_get_type(inner) == SCE_GXM_TEXTURE_LINEAR_STRIDED)
+        return SCE_GXM_ERROR_UNSUPPORTED;
+    inner->mip_filter = mipFilter ? 1 : 0;
     return 0;
 }
 
@@ -8138,7 +8147,11 @@ EXPORT(SceGxm, 0xFA22F6CC, int, sceGxmTextureSetVAddrModeSafe, SceGxmTexture *te
 
 EXPORT(SceGxm, 0xB65EE6F7, int, sceGxmTextureSetLodBias, SceGxmTexture *texture, unsigned int bias)
 {
-    ((SceGxmTextureInner *)texture)->lod_bias = bias & 0x3f;
+    SceGxmTextureInner *inner = (SceGxmTextureInner *)texture;
+
+    if (gxm_texture_get_type(inner) == SCE_GXM_TEXTURE_LINEAR_STRIDED)
+        return SCE_GXM_ERROR_UNSUPPORTED;
+    inner->lod_bias = bias & 0x3f;
     return 0;
 }
 
@@ -8146,6 +8159,8 @@ EXPORT(SceGxm, 0xB79E43DD, int, sceGxmTextureSetLodMin, SceGxmTexture *texture, 
 {
     SceGxmTextureInner *inner = (SceGxmTextureInner *)texture;
 
+    if (gxm_texture_get_type(inner) == SCE_GXM_TEXTURE_LINEAR_STRIDED)
+        return SCE_GXM_ERROR_UNSUPPORTED;
     inner->lod_min0 = min & 3;
     inner->lod_min1 = (min >> 2) & 3;
     return 0;
@@ -8154,6 +8169,8 @@ EXPORT(SceGxm, 0xB79E43DD, int, sceGxmTextureSetLodMin, SceGxmTexture *texture, 
 EXPORT(SceGxm, 0x58D0EB0A, int, sceGxmTextureSetStride, SceGxmTexture *texture,
        unsigned int byteStride)
 {
+    if (gxm_texture_get_type((SceGxmTextureInner *)texture) != SCE_GXM_TEXTURE_LINEAR_STRIDED)
+        return SCE_GXM_ERROR_UNSUPPORTED;
     if (!byteStride || (byteStride & 3) || byteStride / 4 > 0x2000)
         return SCE_GXM_ERROR_INVALID_VALUE;
     gxm_texture_set_stride_bits((SceGxmTextureInner *)texture, byteStride);
@@ -8193,6 +8210,8 @@ EXPORT(SceGxm, 0xD2DC4643, int, sceGxmTextureSetMipmapCount, SceGxmTexture *text
 {
     SceGxmTextureInner *inner = (SceGxmTextureInner *)texture;
 
+    if (gxm_texture_get_type(inner) == SCE_GXM_TEXTURE_LINEAR_STRIDED)
+        return SCE_GXM_ERROR_UNSUPPORTED;
     if (mipCount > 13)
         return SCE_GXM_ERROR_INVALID_VALUE;
     inner->mip_count = mipCount ? (mipCount - 1 > 15 ? 15 : mipCount - 1) : 15;
