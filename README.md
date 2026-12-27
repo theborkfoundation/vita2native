@@ -115,6 +115,24 @@ Under a software compositor — for example Weston on its Pixman backend — the
 device is software too, and the compositor's own swap copy then dominates the
 frame. On a GPU-composited Wayland or X11 session it is the hardware driver.
 
+### Bottom overlay
+
+`VITA2NATIVE_VIDEO_OVERLAY` chooses what fills the area below the game frame:
+
+| Value | Effect |
+| --- | --- |
+| `default` | the embedded border artwork above |
+| `none` | nothing (black bars) |
+| `stats` | the performance statistics banner |
+| `modern` | a Ukiyo-e print banner for the title being run |
+
+`modern` resolves the title's assets relative to the `eboot.bin` path: the
+title from `sce_sys/param.sfo`, the square icon from `sce_sys/icon0.png`, and
+the background from the livearea `bg*.png` (falling back to `sce_sys/pic0.png`).
+If any of them cannot be loaded it falls back to the `default` border. The
+legacy `VITA2NATIVE_DEBUG_STATS_OVERLAY=1` flag is equivalent to selecting
+`stats`.
+
 ### Frame pacing
 
 Vblanks are a wall-clock 60 Hz grid, so a title that waits on
@@ -177,7 +195,8 @@ prints the same table with the current values.
 | Variable | Effect |
 | --- | --- |
 | `VITA2NATIVE_DEBUG_FPS=1` | frame rate, once per second |
-| `VITA2NATIVE_DEBUG_STATS_OVERLAY=1` | on-screen FPS, workload and sampled frame timings |
+| `VITA2NATIVE_VIDEO_OVERLAY=default\|none\|stats\|modern` | bottom overlay variant (default: `default`) |
+| `VITA2NATIVE_DEBUG_STATS_OVERLAY=1` | legacy alias for `VITA2NATIVE_VIDEO_OVERLAY=stats` (on-screen FPS, workload and sampled frame timings) |
 | `VITA2NATIVE_DEBUG_PROFILE_FRAME=1` | present / vblank / GXM / guest split |
 | `VITA2NATIVE_DEBUG_PROFILE=1` | GXM draw breakdown |
 | `VITA2NATIVE_DEBUG_GL_CHECK=1` | per-draw `glGetError` checks |
@@ -277,6 +296,9 @@ cmake --build build/utils-macos
   `SceJpeg`.
 - [argparse](https://github.com/cofyc/argparse) — the command-line parser
   (MIT).
+- [Liberation Fonts](https://github.com/liberationfonts) — the serif title face
+  embedded in the modern overlay (SIL OFL 1.1; see
+  `source/launcher/assets/LIBERATION-LICENSE.txt`).
 
 ## Security
 

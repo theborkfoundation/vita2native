@@ -24,6 +24,7 @@
 #include "host_kms_present.h"
 #include "host_overlay_image.h"
 #include "host_present_layout.h"
+#include "overlay.h"
 #include "settings.h"
 
 /*
@@ -842,12 +843,14 @@ static void gles_draw_border(HostGles *g, int window_width, int window_height,
     g->glUseProgram(0);
 }
 
-/* Replace the bottom border with stats. If the border is too short for the
- * banner, let it overlap the frame instead of squashing the text. */
-static void gles_draw_stats(HostGles *g, int window_width, int window_height, int bottom_space)
+/* Replace the bottom border with the stats or modern banner. If the border is
+ * too short for the banner, let it overlap the frame instead of squashing it. */
+static void gles_draw_overlay(HostGles *g, int window_width, int window_height, int bottom_space)
 {
     int height;
 
+    if (v2n_overlay_mode() == V2N_OVERLAY_NONE)
+        return;
     if (!g->overlay_texture || g->overlay_width <= 0 || g->overlay_height <= 0)
         return;
     height = (int)((int64_t)window_width * g->overlay_height / g->overlay_width);
@@ -1266,11 +1269,13 @@ void host_gfx_gl_present_framebuffer(HostGpuDevice device, const void *rgba, int
 
         g->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 
-        /* Draw the decorative border, then the aspect-fitted guest frame. */
+        /* Draw the decorative border unless the overlay variant disables it,
+           then the aspect-fitted guest frame. */
         gles_present_rect(window_width, window_height, width, height, &viewport_x, &viewport_y,
                           &viewport_width, &viewport_height);
-        gles_draw_border(g, window_width, window_height, viewport_x, viewport_y, viewport_width,
-                         viewport_height);
+        if (v2n_overlay_mode() != V2N_OVERLAY_NONE)
+            gles_draw_border(g, window_width, window_height, viewport_x, viewport_y,
+                             viewport_width, viewport_height);
         g->glActiveTexture(GL_TEXTURE0);
         g->glBindTexture(GL_TEXTURE_2D, g->present_texture);
 
@@ -1282,7 +1287,7 @@ void host_gfx_gl_present_framebuffer(HostGpuDevice device, const void *rgba, int
         g->glBindVertexArray(0);
         g->glUseProgram(0);
         g->glBindTexture(GL_TEXTURE_2D, 0);
-        gles_draw_stats(g, window_width, window_height, viewport_y);
+        gles_draw_overlay(g, window_width, window_height, viewport_y);
     }
 
     g->eglSwapBuffers(g->display, g->window_surface);
@@ -1314,10 +1319,12 @@ void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, 
     g->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 
     if (g->overlay_width != width || g->overlay_height != height) {
+        GLint filter = v2n_overlay_mode() == V2N_OVERLAY_MODERN ? GL_LINEAR : GL_NEAREST;
+
         g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                         rgba);
-        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+        g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
         g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     } else {
@@ -1373,9 +1380,11 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
 
     {
         GLint viewport_x, viewport_y, viewport_width, viewport_height;
-        if (!g->border_texture)
+        bool show_border = v2n_overlay_mode() != V2N_OVERLAY_NONE;
+
+        if (show_border && !g->border_texture)
             gles_create_border_texture(g);
-        if (!g->border_texture) {
+        if (!show_border || !g->border_texture) {
             /* Without a border the area outside the guest frame still needs
                a defined colour; the border path covers it opaquely. */
             g->glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -1383,8 +1392,9 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
         }
         gles_present_rect(window_width, window_height, width, height, &viewport_x, &viewport_y,
                           &viewport_width, &viewport_height);
-        gles_draw_border(g, window_width, window_height, viewport_x, viewport_y, viewport_width,
-                         viewport_height);
+        if (show_border)
+            gles_draw_border(g, window_width, window_height, viewport_x, viewport_y,
+                             viewport_width, viewport_height);
 
         g->glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
         g->glUseProgram(g->present_program);
@@ -1402,7 +1412,7 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
         GLint viewport_x, viewport_y, viewport_width, viewport_height;
         gles_present_rect(window_width, window_height, width, height, &viewport_x, &viewport_y,
                           &viewport_width, &viewport_height);
-        gles_draw_stats(g, window_width, window_height, viewport_y);
+        gles_draw_overlay(g, window_width, window_height, viewport_y);
     }
 
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_PRESENT")) {

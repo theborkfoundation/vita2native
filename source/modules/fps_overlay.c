@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "modules/fps_overlay.h"
+#include "overlay.h"
 #include "settings.h"
 #include "v2n_stats_font.h"
 
@@ -139,11 +140,7 @@ static const uint8_t g_font5x7[95][5] = {
 
 bool fps_overlay_enabled(void)
 {
-    static int enabled = -1;
-
-    if (enabled < 0)
-        enabled = vita2native_env_flag("VITA2NATIVE_DEBUG_STATS_OVERLAY");
-    return enabled != 0;
+    return v2n_overlay_mode() == V2N_OVERLAY_STATS;
 }
 
 void fps_overlay_update(const StatsOverlaySample *sample)

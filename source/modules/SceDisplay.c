@@ -19,6 +19,7 @@
 #include "modules/time_trace.h"
 #include "modules/common_dialog_overlay.h"
 #include "modules/fps_overlay.h"
+#include "overlay.h"
 #include "settings.h"
 #include "util.h"
 
@@ -586,8 +587,14 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
         bool unchanged = false;
 
         if (video) {
+            const V2NOverlayMode overlay_mode = v2n_overlay_mode();
+            const uint32_t *image = NULL;
             int overlay_width = 0, overlay_height = 0;
-            const uint32_t *image = fps_overlay_image(&overlay_width, &overlay_height);
+
+            if (overlay_mode == V2N_OVERLAY_STATS)
+                image = fps_overlay_image(&overlay_width, &overlay_height);
+            else if (overlay_mode == V2N_OVERLAY_MODERN)
+                image = v2n_overlay_modern_image(&overlay_width, &overlay_height);
             host_video_set_overlay(video, image, overlay_width, overlay_height);
         }
 

@@ -22,6 +22,7 @@
 #include "log.h"
 #include "module.h"
 #include "netlog.h"
+#include "overlay.h"
 #include "settings.h"
 #include "version.h"
 #include "vpk.h"
@@ -1221,6 +1222,8 @@ int main(int argc, char *argv[])
     now = time(NULL);
     strftime(timestr, sizeof(timestr), "%c", localtime(&now));
     LOG("Starting at %s", timestr);
+
+    v2n_overlay_init(exe_path);
 
     if (host_init() != 0)
         fatal_error("Could not initialize the host services.", "Check the log for details.");

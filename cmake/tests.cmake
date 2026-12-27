@@ -353,6 +353,14 @@ vita2native_add_smoke(ngs_smoke
     INCLUDES external/Vita3K/external/LibAtrac9/C/src
     LIBS pthread)
 
+vita2native_add_smoke(overlay_smoke
+    SOURCES
+        tests/overlay_smoke.c
+        source/overlay.c
+        "${VITA2NATIVE_SERIF_FONT_HEADER}"
+    ARGUMENTS "${CMAKE_SOURCE_DIR}/tests/assets/overlay-fixture.png"
+    LIBS m)
+
 vita2native_add_smoke(egl_window_smoke
     SOURCES tests/egl_window_smoke.c ${VITA2NATIVE_HOST_GFX_SOURCES}
     INCLUDES source/host external/khronos/include
