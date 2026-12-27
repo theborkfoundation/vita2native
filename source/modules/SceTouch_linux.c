@@ -29,7 +29,7 @@
    display the counter stays at zero, which only affects scripted runs. */
 extern unsigned int SceDisplay_get_frame_count(void) __attribute__((weak));
 
-#define TOUCH_MAX_BUFFERS 8
+#define TOUCH_MAX_BUFFERS 64
 #define TOUCH_READ_POLLS  16
 #define TOUCH_READ_NS     8000000ll
 
