@@ -172,26 +172,26 @@ int main(int argc, char **argv)
     CHECK(width == 640 && height == 117, "modern banner size is %dx%d", width, height);
     check_banner_pixels(image, width, height);
 
-    /* Missing metadata, icon or artwork each fall back to the default border. */
+    /* Missing metadata, icon or artwork each fall back to the simple border. */
     REQUIRE(unlink(sfo) == 0, "cannot remove param.sfo");
     v2n_overlay_init(eboot);
-    CHECK(v2n_overlay_mode() == V2N_OVERLAY_DEFAULT, "missing param.sfo did not fall back");
+    CHECK(v2n_overlay_mode() == V2N_OVERLAY_SIMPLE, "missing param.sfo did not fall back");
     CHECK(v2n_overlay_modern_image(NULL, NULL) == NULL, "missing param.sfo left an image");
     REQUIRE(write_test_sfo(sfo), "cannot restore param.sfo");
 
     REQUIRE(unlink(icon) == 0, "cannot remove icon0.png");
     v2n_overlay_init(eboot);
-    CHECK(v2n_overlay_mode() == V2N_OVERLAY_DEFAULT, "missing icon0.png did not fall back");
+    CHECK(v2n_overlay_mode() == V2N_OVERLAY_SIMPLE, "missing icon0.png did not fall back");
     REQUIRE(write_file(icon, fixture, fixture_size), "cannot restore icon0.png");
 
     REQUIRE(unlink(bg) == 0, "cannot remove bg.png");
     v2n_overlay_init(eboot);
-    CHECK(v2n_overlay_mode() == V2N_OVERLAY_DEFAULT, "missing artwork did not fall back");
+    CHECK(v2n_overlay_mode() == V2N_OVERLAY_SIMPLE, "missing artwork did not fall back");
     REQUIRE(write_file(bg, fixture, fixture_size), "cannot restore bg.png");
 
     /* The loader only discovers assets from an eboot.bin path. */
     v2n_overlay_init(other);
-    CHECK(v2n_overlay_mode() == V2N_OVERLAY_DEFAULT, "non-eboot path did not fall back");
+    CHECK(v2n_overlay_mode() == V2N_OVERLAY_SIMPLE, "non-eboot path did not fall back");
 
     free(fixture);
     test_remove_tree(root);

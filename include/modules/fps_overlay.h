@@ -33,7 +33,7 @@ typedef struct {
     double vblank_ms;
 } StatsOverlaySample;
 
-/* Enabled with VITA2NATIVE_VIDEO_OVERLAY=stats (or the legacy stats flag). */
+/* Enabled with VITA2NATIVE_VIDEO_OVERLAY=stats. */
 bool fps_overlay_enabled(void);
 
 /* Updates the stats pane; SceDisplay calls this once per second. */

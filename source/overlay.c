@@ -65,13 +65,10 @@ static V2NOverlayMode parse_mode(void)
 {
     const char *value = vita2native_env_str("VITA2NATIVE_VIDEO_OVERLAY");
 
-    if (!value || !value[0]) {
-        if (vita2native_env_flag("VITA2NATIVE_DEBUG_STATS_OVERLAY"))
-            return V2N_OVERLAY_STATS;
-        return V2N_OVERLAY_DEFAULT;
-    }
-    if (strcasecmp(value, "default") == 0)
-        return V2N_OVERLAY_DEFAULT;
+    if (!value || !value[0])
+        return V2N_OVERLAY_MODERN;
+    if (strcasecmp(value, "simple") == 0)
+        return V2N_OVERLAY_SIMPLE;
     if (strcasecmp(value, "none") == 0)
         return V2N_OVERLAY_NONE;
     if (strcasecmp(value, "stats") == 0)
@@ -80,10 +77,10 @@ static V2NOverlayMode parse_mode(void)
         return V2N_OVERLAY_MODERN;
 
     fprintf(stderr,
-            "vita2native: VITA2NATIVE_VIDEO_OVERLAY=\"%s\" is not default, none, stats or "
-            "modern; using default\n",
+            "vita2native: VITA2NATIVE_VIDEO_OVERLAY=\"%s\" is not simple, none, stats or "
+            "modern; using modern\n",
             value);
-    return V2N_OVERLAY_DEFAULT;
+    return V2N_OVERLAY_MODERN;
 }
 
 V2NOverlayMode v2n_overlay_mode(void)
@@ -978,9 +975,9 @@ void v2n_overlay_init(const char *exe_path)
     if (g_mode != V2N_OVERLAY_MODERN)
         return;
     if (!exe_path || !build_modern_banner(exe_path, &reason)) {
-        fprintf(stderr, "vita2native: modern overlay unavailable (%s); using default border\n",
+        fprintf(stderr, "vita2native: modern overlay unavailable (%s); using simple border\n",
                 reason ? reason : "no title path");
-        g_mode = V2N_OVERLAY_DEFAULT;
+        g_mode = V2N_OVERLAY_SIMPLE;
         return;
     }
     g_modern_valid = true;

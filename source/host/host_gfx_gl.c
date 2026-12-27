@@ -756,7 +756,7 @@ static bool gles_create_border_texture(HostGles *g)
     pixels = image;
     if (image) {
         /* The presenter outputs opaque pixels: composite transparent PNG pixels
-           against the same blue-gray base used by the default border. */
+           against the same blue-gray base used by the simple border. */
         for (size_t i = 0; i < (size_t)width * height; ++i) {
             unsigned char *p = &image[i * 4];
             unsigned int alpha = p[3];

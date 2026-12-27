@@ -95,7 +95,7 @@ Presentation is GPU-side: the guest render target is blitted straight to the
 window surface, so no `glReadPixels` runs on the normal path. A CPU frame (video
 decode, guest-side composite) is uploaded as a texture and blitted the same way.
 The aspect-fitted game frame is aligned to the top of the screen. The remaining
-space is filled by the default border artwork, `source/host/overlay-landscape.png`
+space is filled by the simple border artwork, `source/host/overlay-landscape.png`
 (a 640×117 black banner with a Vita illustration and VITA2NATIVE wordmark,
 embedded at build time), which matches the area below a 960×544 Vita frame on a
 640×480 panel. To use your own
@@ -121,17 +121,15 @@ frame. On a GPU-composited Wayland or X11 session it is the hardware driver.
 
 | Value | Effect |
 | --- | --- |
-| `default` | the embedded border artwork above |
+| `modern` | a Ukiyo-e print banner for the title being run (default) |
+| `simple` | the embedded border artwork above |
 | `none` | nothing (black bars) |
 | `stats` | the performance statistics banner |
-| `modern` | a Ukiyo-e print banner for the title being run |
 
 `modern` resolves the title's assets relative to the `eboot.bin` path: the
 title from `sce_sys/param.sfo`, the square icon from `sce_sys/icon0.png`, and
 the background from the livearea `bg*.png` (falling back to `sce_sys/pic0.png`).
-If any of them cannot be loaded it falls back to the `default` border. The
-legacy `VITA2NATIVE_DEBUG_STATS_OVERLAY=1` flag is equivalent to selecting
-`stats`.
+If any of them cannot be loaded it falls back to the `simple` border.
 
 ### Frame pacing
 
@@ -195,8 +193,7 @@ prints the same table with the current values.
 | Variable | Effect |
 | --- | --- |
 | `VITA2NATIVE_DEBUG_FPS=1` | frame rate, once per second |
-| `VITA2NATIVE_VIDEO_OVERLAY=default\|none\|stats\|modern` | bottom overlay variant (default: `default`) |
-| `VITA2NATIVE_DEBUG_STATS_OVERLAY=1` | legacy alias for `VITA2NATIVE_VIDEO_OVERLAY=stats` (on-screen FPS, workload and sampled frame timings) |
+| `VITA2NATIVE_VIDEO_OVERLAY=simple\|none\|stats\|modern` | bottom overlay variant (default: `modern`) |
 | `VITA2NATIVE_DEBUG_PROFILE_FRAME=1` | present / vblank / GXM / guest split |
 | `VITA2NATIVE_DEBUG_PROFILE=1` | GXM draw breakdown |
 | `VITA2NATIVE_DEBUG_GL_CHECK=1` | per-draw `glGetError` checks |

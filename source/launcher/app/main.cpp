@@ -273,7 +273,7 @@ int launch_game(const launcher::ConfigResult &settings,
         if (request.settings.auto_render_scale)
             setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
         if (request.settings.stats_overlay)
-            setenv("VITA2NATIVE_DEBUG_STATS_OVERLAY", "1", 1);
+            setenv("VITA2NATIVE_VIDEO_OVERLAY", "stats", 1);
         if (request.settings.msaa != launcher::MsaaMode::Auto)
             setenv("VITA2NATIVE_GFX_MSAA", launcher::msaa_mode_name(request.settings.msaa), 1);
         execve(loader.c_str(), args, environ);
