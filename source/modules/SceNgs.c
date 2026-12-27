@@ -1235,14 +1235,15 @@ EXPORT(SceNgs, 0x24E909A8, int32_t, sceNgsVoiceSetModuleCallback, SceNgsHVoice v
 EXPORT(SceNgs, 0xFB8174B1, int32_t, sceNgsVoiceSetParamsBlock, SceNgsHVoice voice_handle,
        const SceNgsModuleParamHeader *param_data, uint32_t size, int32_t *error_count)
 {
+    NgsObject *voice;
+
     NGS_ENTER();
 
-    if (!ngs_lookup(voice_handle, NGS_KIND_VOICE))
+    voice = ngs_lookup(voice_handle, NGS_KIND_VOICE);
+    if (!voice)
         NGS_LEAVE(SCE_NGS_ERROR_INVALID_HANDLE);
     if (!param_data && size)
         NGS_LEAVE(SCE_NGS_ERROR_INVALID_PARAM);
-
-    (void)param_data;
 
     if (error_count)
         *error_count = 0;
@@ -1258,8 +1259,20 @@ EXPORT(SceNgs, 0xFB8174B1, int32_t, sceNgsVoiceSetParamsBlock, SceNgsHVoice voic
 
             if (descriptor->size > (uint32_t)(end - cursor) || descriptor->size < sizeof(*descriptor))
                 break;
-            if (header->module_index == 0)
+            if (header->module_index == 0) {
                 ngs_render_voice_params(voice_handle, 0, descriptor, descriptor->size);
+
+                /* sceNgsVoiceLockParams hands the caller the live module
+                   parameters so it can edit a few fields and unlock. Seed that
+                   buffer from the block, or those edits lose the rest of the
+                   configuration (and the descriptor's size becomes zero). */
+                if (!voice->params_shadow)
+                    voice->params_shadow = calloc(1, NGS_LOCK_SIZE);
+                if (voice->params_shadow) {
+                    memset(voice->params_shadow, 0, NGS_LOCK_SIZE);
+                    memcpy(voice->params_shadow, descriptor, descriptor->size);
+                }
+            }
             cursor += sizeof(*header) + descriptor->size;
         }
     }

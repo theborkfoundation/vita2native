@@ -656,7 +656,7 @@ static void at9_next_buffer(RVoice *v, const RAt9Params *params)
     v->at9_loop = 0;
     next = buffer->next_buffer;
     if (next < 0 || next >= NGS_R_AT9_MAX_BUFFERS || !params->buffers[next].buffer ||
-        params->buffers[next].bytes <= 0 || !v->module_callback) {
+        params->buffers[next].bytes <= 0) {
         v->finished = true;
         v->playing = false;
         if (ngs_render_trace())
@@ -809,7 +809,7 @@ static void player_next_buffer(RVoice *v, const RPlayerParams *params)
     v->player_loop = 0;
     next = buffer->next_buffer;
     if (next < 0 || next >= NGS_R_PLAYER_MAX_BUFFERS || !params->buffers[next].buffer ||
-        params->buffers[next].bytes <= 0 || !v->module_callback) {
+        params->buffers[next].bytes <= 0) {
         v->finished = true;
         v->playing = false;
         if (ngs_render_trace())
