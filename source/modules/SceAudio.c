@@ -7,6 +7,7 @@
  * output is still paced by sleeping, so guest timing does not change.
  */
 
+#include <errno.h>
 #include <math.h>
 #include <psp2/audioin.h>
 #include <psp2/audioout.h>
@@ -131,8 +132,15 @@ static void copy_guest_samples(int16_t *dest, const int16_t *source, size_t byte
     struct iovec remote = { (void *)source, bytes };
     ssize_t copied = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
 
-    if (copied < 0)
+    if (copied < 0) {
+        /* qemu-user does not provide process_vm_readv; the guest lives in
+           this address space, so copy the samples directly there. */
+        if (errno == ENOSYS || errno == EINVAL) {
+            memcpy(dest, source, bytes);
+            return;
+        }
         copied = 0;
+    }
     if ((size_t)copied < bytes)
         memset((uint8_t *)dest + copied, 0, bytes - (size_t)copied);
 }
