@@ -475,10 +475,10 @@ static unsigned int keyboard_button_mask(const unsigned char *keys, int numkeys)
             mask |= (button);                                                                      \
     } while (0)
 
-    KEY(SDL_SCANCODE_UP, SCE_CTRL_UP);
-    KEY(SDL_SCANCODE_DOWN, SCE_CTRL_DOWN);
-    KEY(SDL_SCANCODE_LEFT, SCE_CTRL_LEFT);
-    KEY(SDL_SCANCODE_RIGHT, SCE_CTRL_RIGHT);
+    KEY(SDL_SCANCODE_I, SCE_CTRL_UP);
+    KEY(SDL_SCANCODE_K, SCE_CTRL_DOWN);
+    KEY(SDL_SCANCODE_J, SCE_CTRL_LEFT);
+    KEY(SDL_SCANCODE_L, SCE_CTRL_RIGHT);
     KEY(SDL_SCANCODE_Z, SCE_CTRL_CROSS);
     KEY(SDL_SCANCODE_RETURN, SCE_CTRL_CROSS);
     KEY(SDL_SCANCODE_X, SCE_CTRL_CIRCLE);
@@ -640,9 +640,11 @@ static void video_sample_input(HostVideo *video)
             buttons |= keyboard_button_mask(keys, numkeys);
 
             /* A keyboard has no analog stick, but several titles only aim with
-               one (Angry Birds' slingshot menu). Drive the left stick from the
-               arrow keys when no physical pad is attached; d-pad titles still
-               get the button mask above. */
+               one (Angry Birds' slingshot menu) and Worms' menus only navigate
+               with it. Arrow keys drive the left stick; IJKL is the D-pad (see
+               keyboard_button_mask). Never drive both from the same key: Worms
+               Revolution Extreme ignores movement when the D-pad and the stick
+               are active at once. */
             if (video->pad_count == 0) {
                 int x = (keys[SDL_SCANCODE_RIGHT] ? 1 : 0) - (keys[SDL_SCANCODE_LEFT] ? 1 : 0);
                 int y = (keys[SDL_SCANCODE_UP] ? 1 : 0) - (keys[SDL_SCANCODE_DOWN] ? 1 : 0);

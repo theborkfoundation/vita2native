@@ -73,6 +73,9 @@ second title, or an empty argument.
 
 Hold a controller's Guide button for 1.5 seconds to exit. On Linux, unmapped
 SDL joysticks can also use `BTN_MODE` when SDL exposes their input-device path.
+With no pad attached, the arrow keys drive the left stick and `I`/`J`/`K`/`L`
+the D-pad; `Z`/`X`/`A`/`S` are Cross/Circle/Square/Triangle, `Q`/`E` are L1/R1,
+`1`/`2` are L2/R2, `Space` is Start and `Tab` is Select.
 
 Vita device paths are remapped below `vita2native/`:
 
