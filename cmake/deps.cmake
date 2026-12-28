@@ -47,6 +47,37 @@ set(VITA2NATIVE_DISPLAY_SOURCE source/modules/SceDisplay.c)
 set(VITA2NATIVE_CTRL_SOURCE source/modules/SceCtrl_sdl.c)
 set(VITA2NATIVE_AUDIO_SOURCE source/modules/SceAudio_sdl.c)
 
+# --- FFmpeg (LGPL, minimal static armhf build) ------------------------------
+#
+# SceAvPlayer decodes H.264/AAC through a pinned minimal FFmpeg built by
+# tools/ffmpeg-armhf.py into build/ffmpeg-armhf. Only the MOV demuxer, H.264/AAC
+# decoders/parsers and libswresample are enabled; there is no system libav*
+# dependency.
+
+set(VITA2NATIVE_FFMPEG_PREFIX "${CMAKE_SOURCE_DIR}/build/ffmpeg-armhf"
+    CACHE PATH "Minimal static armhf FFmpeg prefix (tools/ffmpeg-armhf.py)")
+set(VITA2NATIVE_FFMPEG_INCLUDE_DIR "${VITA2NATIVE_FFMPEG_PREFIX}/include")
+set(VITA2NATIVE_FFMPEG_LIB_DIR "${VITA2NATIVE_FFMPEG_PREFIX}/lib")
+if(NOT EXISTS "${VITA2NATIVE_FFMPEG_INCLUDE_DIR}/libavcodec/avcodec.h")
+    message(FATAL_ERROR
+        "No armhf FFmpeg at ${VITA2NATIVE_FFMPEG_PREFIX}.\n"
+        "Build it once with:\n"
+        "    tools/ffmpeg-armhf.py")
+endif()
+foreach(_v2n_avlib avformat avcodec swresample avutil)
+    if(NOT EXISTS "${VITA2NATIVE_FFMPEG_LIB_DIR}/lib${_v2n_avlib}.a")
+        message(FATAL_ERROR
+            "Missing ${VITA2NATIVE_FFMPEG_LIB_DIR}/lib${_v2n_avlib}.a; run tools/ffmpeg-armhf.py")
+    endif()
+endforeach()
+set(VITA2NATIVE_FFMPEG_LIBRARIES
+    "${VITA2NATIVE_FFMPEG_LIB_DIR}/libavformat.a"
+    "${VITA2NATIVE_FFMPEG_LIB_DIR}/libavcodec.a"
+    "${VITA2NATIVE_FFMPEG_LIB_DIR}/libswresample.a"
+    "${VITA2NATIVE_FFMPEG_LIB_DIR}/libavutil.a"
+    m
+    pthread)
+
 # --- FAAD2 (GPLv2) -----------------------------------------------------------
 #
 # Provides the AAC decoder. Bundled as a static library and treated as

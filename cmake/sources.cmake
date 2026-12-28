@@ -111,6 +111,7 @@ target_include_directories(vita2native PRIVATE
     external/Vita3K/vita3k/renderer/include
     ${SDL2_INCLUDE_DIRS}
 )
+target_include_directories(vita2native SYSTEM PRIVATE ${VITA2NATIVE_FFMPEG_INCLUDE_DIR})
 
 target_compile_options(vita2native PRIVATE
     -Wall
@@ -148,6 +149,7 @@ target_link_libraries(vita2native PRIVATE
     miniz
     mlib
     faad
+    ${VITA2NATIVE_FFMPEG_LIBRARIES}
     ${SDL2_LIBRARIES}
     pthread
     dl

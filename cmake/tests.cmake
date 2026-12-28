@@ -329,8 +329,14 @@ vita2native_add_smoke(avplayer_smoke
         tests/avplayer_smoke.c
         source/module.c
         source/modules/SceAvPlayer.c
+        source/host/host_fs.c
         source/host/host_thread.c
-    LIBS pthread)
+    INCLUDES ${VITA2NATIVE_FFMPEG_INCLUDE_DIR}
+    DEFINES _FILE_OFFSET_BITS=64
+    ARGUMENTS
+        "${CMAKE_SOURCE_DIR}/tests/assets/avplayer-fixture.mp4"
+        "${CMAKE_SOURCE_DIR}"
+    LIBS ${VITA2NATIVE_FFMPEG_LIBRARIES} pthread m)
 
 vita2native_add_smoke(touch_smoke
     SOURCES

@@ -13,6 +13,7 @@ working tree. What the emulator supports today is in `README.md`.
 ```sh
 git submodule update --init --recursive   # once: zig-cross and the vendored libs
 tools/debian-sysroot.py    # once: the armhf sysroot
+tools/ffmpeg-armhf.py      # once: minimal static armhf FFmpeg for SceAvPlayer
 cmake --preset release
 cmake --build --preset release
 ```
@@ -23,6 +24,13 @@ The artifact is `build/release/vita2native`. For on-device debugging use
 Cross builds link the target's SDL2 from `build/sysroot-armhf`, pinned by
 `tools/sysroots/armhf.lock`. `tools/debian-sysroot.py --verify` checks the tree
 against its lock.
+
+`tools/ffmpeg-armhf.py` unpacks a pinned FFmpeg release into `build/ffmpeg-src`
+and cross-builds only the MOV demuxer, H.264/AAC decoders and parsers, and
+libswresample into `build/ffmpeg-armhf` (static, LGPL, NEON). `SceAvPlayer`
+links those archives; CMake stops with the script name if the prefix is
+missing. The script skips an existing build unless `--rebuild` is passed, and
+its source tarball is cached in `build/ffmpeg-cache`.
 
 Both targets share one toolchain mechanism: `cmake/toolchains/zig-armhf.cmake`
 and `zig-arm64.cmake` include `external/zig-cross/cmake/zig-toolchain.cmake`,

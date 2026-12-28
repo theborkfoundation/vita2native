@@ -176,8 +176,9 @@ samples is not an option - Panfrost charges for its 4x path regardless.
 is the default); the launcher sets `off` per game. Audio
 (`SceAudioOut`/`SceAudioIn`, `SceNgs`, ATRAC9/HEVAG/MP3/AAC), `SceNet`/`SceHttp`/
 `SceSsl`, `SceSqlite`, `ScePgf`, `SceTouch`, `SceCommonDialog`, a synthetic
-camera and `SceAvPlayer` are implemented. Encrypted SELF, CELP decoding and
-`sceGu` are not.
+camera and `SceAvPlayer` (native H.264/AAC/MP4 decoding through a minimal
+static FFmpeg) are implemented. Encrypted SELF, CELP decoding and `sceGu` are
+not.
 
 Guest code is native code in the host process. **There is no sandbox or
 isolation.**
