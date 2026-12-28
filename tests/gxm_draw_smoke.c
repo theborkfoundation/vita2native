@@ -583,6 +583,57 @@ int main(int argc, char **argv)
     }
     printf("region clip: ok\n");
 
+    /* 2a2: a quadrant viewport and region clip put the draw in the top-left
+       corner. GXM maps NDC y=+1 to the top row, so with a negative y scale the
+       viewport must cover the top rows of the GL framebuffer, not the bottom
+       ones; otherwise the clip and viewport do not even overlap. */
+    set_solid_color(solid_pixels, 255, 0, 0, 255);
+    begin_frame(&scene);
+    draw_quad(&scene, &solid_texture);
+    end_frame(&scene);
+
+    set_solid_color(solid_pixels, 0, 0, 255, 255);
+    begin_frame(&scene);
+    sceGxmSetDefaultRegionClipAndViewport(scene.context, WIDTH / 2 - 1, HEIGHT / 2 - 1);
+    draw_quad(&scene, &solid_texture);
+    end_frame(&scene);
+    if (!pixel_is(scene.pixels, 4, 4, 0, 0, 255, 255) ||
+        !pixel_is(scene.pixels, WIDTH - 4, HEIGHT - 4, 255, 0, 0, 255)) {
+        fprintf(stderr, "quadrant viewport/region clip drew in the wrong place\n");
+        goto done;
+    }
+
+    /* 2a3: BeginScene resets the viewport and region clip to the target.
+       Spelunky leaves both set to the last tile of a tiled offscreen pass and
+       expects the next scene to start with the full target again. */
+    assert(sceGxmBeginScene(scene.context, 0, scene.target, NULL, NULL, NULL,
+                            &scene.color_surface, &scene.depth_surface) == 0);
+    set_solid_color(solid_pixels, 0, 255, 0, 255);
+    draw_quad(&scene, &solid_texture);
+    end_frame(&scene);
+    if (!pixel_is(scene.pixels, 4, 4, 0, 255, 0, 255) ||
+        !pixel_is(scene.pixels, WIDTH - 4, HEIGHT - 4, 0, 255, 0, 255)) {
+        fprintf(stderr, "BeginScene did not reset viewport/region clip\n");
+        goto done;
+    }
+
+    /* 2a4: a valid region becomes the new default viewport and clip. */
+    {
+        SceGxmValidRegion valid = { WIDTH / 2 - 1, HEIGHT / 2 - 1 };
+
+        assert(sceGxmBeginScene(scene.context, 0, scene.target, &valid, NULL, NULL,
+                                &scene.color_surface, &scene.depth_surface) == 0);
+    }
+    set_solid_color(solid_pixels, 255, 255, 0, 255);
+    draw_quad(&scene, &solid_texture);
+    end_frame(&scene);
+    if (!pixel_is(scene.pixels, 4, 4, 255, 255, 0, 255) ||
+        !pixel_is(scene.pixels, WIDTH - 4, HEIGHT - 4, 0, 255, 0, 255)) {
+        fprintf(stderr, "BeginScene validRegion was not applied to viewport/region clip\n");
+        goto done;
+    }
+    printf("viewport/region clip reset: ok\n");
+
     /* 2b: the colour surface clip restricts the writeback area. */
     memset(scene.pixels, 0, WIDTH * HEIGHT * 4);
     set_solid_color(solid_pixels, 255, 0, 0, 255);

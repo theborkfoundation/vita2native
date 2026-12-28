@@ -3825,10 +3825,12 @@ static void gxm_apply_viewport(SceGxmContext *context)
             y_scale = -(float)logical_height * 0.5f;
         }
 
-        float ymin = y_offset + y_scale;
-        float ymax = y_offset - y_scale - 1.0f;
+        float logical_height = rt ? (float)rt->params.height : 544.0f;
         float x = (x_offset - fabsf(x_scale)) * sx;
-        float y = (ymin < ymax ? ymin : ymax) * sy;
+        /* GXM maps NDC to top-down guest pixels, so the viewport's lower
+           edge is y_offset + |y_scale| in guest rows and has to be flipped
+           into GL's bottom-up framebuffer coordinates. */
+        float y = (logical_height - (y_offset + fabsf(y_scale))) * sy;
         float w = fabsf(2.0f * x_scale) * sx;
         float h = fabsf(2.0f * y_scale) * sy;
         int ix = (int)(x + (x < 0.0f ? -0.5f : 0.5f));
@@ -6716,7 +6718,6 @@ EXPORT(SceGxm, 0x8734FF4E, int, sceGxmBeginScene, SceGxmContext *context, unsign
        const SceGxmColorSurface *colorSurface, const SceGxmDepthStencilSurface *depthStencil)
 {
     (void)flags;
-    (void)validRegion;
     (void)vertexSyncObject;
 
     gxm_trace_draw("begin", context, 0, 0, 0, NULL);
@@ -6757,6 +6758,24 @@ EXPORT(SceGxm, 0x8734FF4E, int, sceGxmBeginScene, SceGxmContext *context, unsign
     }
 
     context->render_target = renderTarget;
+    /*
+     * GXM resets the viewport and region clip to the render target's extents
+     * on every BeginScene (or the valid region when one is given). Titles rely
+     * on that: Spelunky tiles a 512x512 target in four quadrants by setting
+     * both state to each 256x256 tile and never restores them, so without the
+     * reset the next scene on the main target inherits the last quadrant's
+     * viewport and clip and draws the whole frame into that corner.
+     */
+    {
+        uint32_t xmax = renderTarget->params.width ? renderTarget->params.width - 1 : 0;
+        uint32_t ymax = renderTarget->params.height ? renderTarget->params.height - 1 : 0;
+
+        if (validRegion) {
+            xmax = validRegion->xMax;
+            ymax = validRegion->yMax;
+        }
+        sceGxmSetDefaultRegionClipAndViewport(context, xmax, ymax);
+    }
     context->color_surface =
         (colorSurface && !((const SceGxmColorSurfaceInner *)colorSurface)->disabled)
             ? (const SceGxmColorSurfaceInner *)colorSurface
