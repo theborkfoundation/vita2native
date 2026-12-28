@@ -840,12 +840,18 @@ EXPORT(SceDisplayUser, 0x7A410B64, int, sceDisplaySetFrameBuf, const SceDisplayF
             const V2NOverlayMode overlay_mode = v2n_overlay_mode();
             const uint32_t *image = NULL;
             int overlay_width = 0, overlay_height = 0;
+            unsigned int overlay_serial = 0;
 
-            if (overlay_mode == V2N_OVERLAY_STATS)
+            if (overlay_mode == V2N_OVERLAY_STATS) {
                 image = fps_overlay_image(&overlay_width, &overlay_height);
-            else if (overlay_mode == V2N_OVERLAY_MODERN)
+                if (image)
+                    overlay_serial = fps_overlay_image_serial();
+            } else if (overlay_mode == V2N_OVERLAY_MODERN) {
                 image = v2n_overlay_modern_image(&overlay_width, &overlay_height);
-            host_video_set_overlay(video, image, overlay_width, overlay_height);
+                if (image)
+                    overlay_serial = 1;
+            }
+            host_video_set_overlay(video, image, overlay_width, overlay_height, overlay_serial);
         }
 
         if (video &&

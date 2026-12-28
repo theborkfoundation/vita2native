@@ -370,7 +370,7 @@ int main(int argc, char **argv)
         upload(GL_TEXTURE_2D, 0, GL_RGBA8, FRAME_WIDTH, FRAME_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, frame);
         for (size_t i = 0; i < 16; ++i)
             debug_overlay[i] = 0xFFFFFFFFu;
-        host_gpu_set_overlay(device, debug_overlay, 4, 4);
+        host_gpu_set_overlay(device, debug_overlay, 4, 4, 1);
         host_gpu_present_texture(device, texture, FRAME_WIDTH, FRAME_HEIGHT);
         x11.sync(display, 0);
         image = x11.get_image(display, window, 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, ~0UL, 2);

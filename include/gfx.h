@@ -113,7 +113,8 @@ bool host_gpu_read_target(HostGpuDevice device, unsigned int framebuffer, int wi
  * frames. Pass NULL to clear it. The caller keeps ownership of the pixels; the
  * buffer must stay valid until the next present.
  */
-void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width, int height);
+void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width, int height,
+                          unsigned int serial);
 
 HostGpuMemBlock host_gpu_memblock_create(void *cpu_addr, size_t size);
 void host_gpu_memblock_destroy(HostGpuMemBlock block);

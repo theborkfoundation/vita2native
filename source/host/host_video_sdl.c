@@ -110,6 +110,7 @@ struct HostVideo {
     const void *overlay_pixels;
     int overlay_width;
     int overlay_height;
+    unsigned int overlay_serial;
 };
 
 static HostVideo *g_active_video;
@@ -1117,7 +1118,7 @@ void host_video_present(HostVideo *video, const void *rgba, int width, int heigh
         video->guest_width = width;
         video->guest_height = height;
         host_gpu_set_overlay(device, video->overlay_pixels, video->overlay_width,
-                             video->overlay_height);
+                             video->overlay_height, video->overlay_serial);
         host_gpu_present_framebuffer(device, rgba, width, height, pitch_pixels);
     }
 }
@@ -1136,7 +1137,7 @@ bool host_video_present_texture(HostVideo *video, unsigned int texture, int widt
     video->guest_width = width;
     video->guest_height = height;
     host_gpu_set_overlay(device, video->overlay_pixels, video->overlay_width,
-                         video->overlay_height);
+                         video->overlay_height, video->overlay_serial);
     host_gpu_present_texture(device, texture, width, height);
     return true;
 }
@@ -1154,7 +1155,8 @@ bool host_video_presents_texture(void)
     return video && video->gl_window;
 }
 
-void host_video_set_overlay(HostVideo *video, const void *rgba, int width, int height)
+void host_video_set_overlay(HostVideo *video, const void *rgba, int width, int height,
+                            unsigned int serial)
 {
     if (!video)
         return;
@@ -1162,6 +1164,7 @@ void host_video_set_overlay(HostVideo *video, const void *rgba, int width, int h
     video->overlay_pixels = rgba;
     video->overlay_width = rgba ? width : 0;
     video->overlay_height = rgba ? height : 0;
+    video->overlay_serial = rgba ? serial : 0;
 }
 
 /*
@@ -1202,11 +1205,12 @@ __attribute__((weak)) void host_gpu_present_texture(HostGpuDevice device, unsign
 }
 
 __attribute__((weak)) void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width,
-                                                int height)
+                                                int height, unsigned int serial)
 {
     (void)device;
     (void)rgba;
     (void)width;
     (void)height;
+    (void)serial;
 }
 #endif

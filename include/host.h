@@ -169,7 +169,8 @@ bool host_video_presents_texture(void);
  * Sets the RGBA8 debug overlay drawn over directly presented frames. Pass NULL
  * to clear it. The pixels must stay valid until the next direct present.
  */
-void host_video_set_overlay(HostVideo *video, const void *rgba, int width, int height);
+void host_video_set_overlay(HostVideo *video, const void *rgba, int width, int height,
+                            unsigned int serial);
 
 /*
  * Pad state sampled by the video layer from SDL (keyboard and game

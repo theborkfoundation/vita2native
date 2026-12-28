@@ -196,6 +196,8 @@ typedef struct HostGles {
     int present_tex_height;
     int overlay_width;
     int overlay_height;
+    const void *overlay_pixels;
+    unsigned int overlay_serial;
 
 #define HOST_GL_FIELD(type, name) type name;
     HOST_GL_FUNCTIONS(HOST_GL_FIELD)

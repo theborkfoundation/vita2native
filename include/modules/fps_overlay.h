@@ -56,4 +56,8 @@ void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch);
  */
 const uint32_t *fps_overlay_image(int *width, int *height);
 
+/* Increments whenever fps_overlay_image() redraws the banner. Lets the
+   presenter skip re-uploading an unchanged overlay texture. */
+unsigned int fps_overlay_image_serial(void);
+
 #endif

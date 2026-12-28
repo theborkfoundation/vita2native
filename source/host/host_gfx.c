@@ -186,13 +186,14 @@ bool host_gpu_read_target(HostGpuDevice device, unsigned int framebuffer, int wi
     return host_gfx_readback_read_target(device, framebuffer, width, height, pixels, stride);
 }
 
-void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width, int height)
+void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width, int height,
+                          unsigned int serial)
 {
     if (!device)
         return;
 
     if (device->backend == HOST_GPU_BACKEND_GLES)
-        host_gfx_gl_set_overlay(device, rgba, width, height);
+        host_gfx_gl_set_overlay(device, rgba, width, height, serial);
 }
 
 HostGpuMemBlock host_gpu_memblock_create(void *cpu_addr, size_t size)

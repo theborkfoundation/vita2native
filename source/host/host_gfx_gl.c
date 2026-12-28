@@ -1295,7 +1295,8 @@ void host_gfx_gl_present_framebuffer(HostGpuDevice device, const void *rgba, int
         host_kms_present_flip(g->kms);
 }
 
-void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, int height)
+void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, int height,
+                             unsigned int serial)
 {
     HostGles *g = device->impl;
 
@@ -1305,8 +1306,14 @@ void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, 
     if (!rgba || width <= 0 || height <= 0) {
         g->overlay_width = 0;
         g->overlay_height = 0;
+        g->overlay_pixels = NULL;
+        g->overlay_serial = 0;
         return;
     }
+
+    if (g->overlay_texture && g->overlay_pixels == rgba && g->overlay_width == width &&
+        g->overlay_height == height && g->overlay_serial == serial)
+        return;
 
     while (g->glGetError() != GL_NO_ERROR) {
     }
@@ -1334,6 +1341,8 @@ void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, 
     g->glBindTexture(GL_TEXTURE_2D, 0);
     g->overlay_width = width;
     g->overlay_height = height;
+    g->overlay_pixels = rgba;
+    g->overlay_serial = serial;
 }
 
 void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int width, int height)

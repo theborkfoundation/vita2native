@@ -56,6 +56,7 @@ typedef struct {
 static StatsOverlaySample g_sample;
 static bool g_has_sample;
 static bool g_image_dirty = true;
+static unsigned int g_image_serial;
 
 static stbtt_fontinfo g_font_regular;
 static stbtt_fontinfo g_font_bold;
@@ -611,6 +612,7 @@ const uint32_t *fps_overlay_image(int *width, int *height)
 
     if (g_image_dirty) {
         render_banner(image);
+        g_image_serial++;
         g_image_dirty = false;
     }
 
@@ -619,4 +621,9 @@ const uint32_t *fps_overlay_image(int *width, int *height)
     if (height)
         *height = BANNER_HEIGHT;
     return image;
+}
+
+unsigned int fps_overlay_image_serial(void)
+{
+    return g_image_serial;
 }
