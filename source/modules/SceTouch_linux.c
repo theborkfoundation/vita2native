@@ -6,8 +6,8 @@
  * the same letterbox rectangle it uses for the guest frame, and latches a press
  * until the guest reads it. The back panel has no host source.
  *
- * Read() polls for at most ~128 ms so a title that calls it in a loop still
- * gets a chance to run its render path when nothing is being touched.
+ * Read() blocks only while the 60 Hz panel sample has not advanced since the
+ * previous read on that port, matching the hardware's sampling cadence.
  */
 
 #include <pthread.h>
@@ -30,10 +30,10 @@
 extern unsigned int SceDisplay_get_frame_count(void) __attribute__((weak));
 
 #define TOUCH_MAX_BUFFERS 64
-#define TOUCH_READ_POLLS  16
-#define TOUCH_READ_NS     8000000ll
+#define TOUCH_SAMPLE_NS   16666667ull
 
 static pthread_mutex_t g_touch_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_touch_last_sample[SCE_TOUCH_PORT_MAX_NUM];
 static SceTouchSamplingState g_sampling[SCE_TOUCH_PORT_MAX_NUM] = {
     SCE_TOUCH_SAMPLING_STATE_START,
     SCE_TOUCH_SAMPLING_STATE_STOP,
@@ -205,20 +205,25 @@ static int touch_get(SceUInt32 port, SceTouchData *data, SceUInt32 n_bufs, bool 
     }
 
     if (block) {
-        for (int i = 0; i < TOUCH_READ_POLLS; i++) {
-            pthread_mutex_lock(&g_touch_lock);
-            build_touch_data(port, &sample);
-            pthread_mutex_unlock(&g_touch_lock);
+        uint64_t now = host_monotonic_ns();
+        uint64_t sample_index = now / TOUCH_SAMPLE_NS;
 
-            if (sample.reportNum > 0)
-                break;
-            host_sleep_ns(TOUCH_READ_NS);
+        if (sample_index <= g_touch_last_sample[port]) {
+            uint64_t wake = (g_touch_last_sample[port] + 1) * TOUCH_SAMPLE_NS;
+
+            if (wake > now)
+                host_sleep_ns(wake - now);
+            now = host_monotonic_ns();
+            sample_index = now / TOUCH_SAMPLE_NS;
+            if (sample_index <= g_touch_last_sample[port])
+                sample_index = g_touch_last_sample[port] + 1;
         }
-    } else {
-        pthread_mutex_lock(&g_touch_lock);
-        build_touch_data(port, &sample);
-        pthread_mutex_unlock(&g_touch_lock);
+        g_touch_last_sample[port] = sample_index;
     }
+
+    pthread_mutex_lock(&g_touch_lock);
+    build_touch_data(port, &sample);
+    pthread_mutex_unlock(&g_touch_lock);
 
     for (SceUInt32 i = 0; i < n_bufs; i++)
         data[i] = sample;
