@@ -157,7 +157,7 @@ class Model
     int settings_focus = 0;
     int confirm_focus = 0;
 
-    bool splash = true;
+    bool splash = false;
     uint32_t started_at = 0;
     uint32_t entered_at = 0;
     uint32_t modal_at = 0;

@@ -17,7 +17,6 @@ namespace
 {
 constexpr const char *kRegions[] = { "ALL", "US", "EU", "JP" };
 constexpr int kRegionCount = static_cast<int>(sizeof(kRegions) / sizeof(kRegions[0]));
-constexpr uint32_t kSplashDuration = 2400;
 constexpr uint32_t kToastDuration = 2800;
 constexpr uint32_t kEnterDuration = 180;
 constexpr uint32_t kModalDuration = 160;
@@ -701,14 +700,6 @@ void Model::update(uint32_t now)
             web_url = running ? web->url() : std::string{};
             touch();
         }
-    }
-
-    if (splash && now - started_at >= kSplashDuration) {
-        splash = false;
-        entered_at = now;
-        if (screen == Screen::Download && !catalog_loaded)
-            start_catalog_load(false);
-        touch();
     }
 
     if (downloads) {

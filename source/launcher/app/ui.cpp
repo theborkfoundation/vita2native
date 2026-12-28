@@ -103,11 +103,9 @@ void build_toast(ToastWidgets &t, lv_obj_t *parent)
     lv_obj_add_flag(t.root, LV_OBJ_FLAG_HIDDEN);
 }
 
-void sync_splash(const Model &model, uint32_t now)
+void sync_splash(const Model &, uint32_t)
 {
-    const float progress =
-        std::clamp(static_cast<float>(now - model.started_at) / 2400.0f, 0.0f, 1.0f);
-    const int32_t width = S(120.0f * progress);
+    const int32_t width = S(120.0f);
     if (lv_obj_get_width(g_ui.splash.fill) != width)
         lv_obj_set_width(g_ui.splash.fill, width);
 }

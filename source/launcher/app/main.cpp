@@ -572,10 +572,12 @@ int run_interactive(const Options &options, char **argv)
     if (!options.demo)
         model.enable_services(config.config.games_path, config.config.storage_path);
     if (const char *start_screen = std::getenv("V2N_LAUNCHER_SCREEN")) {
-        if (std::strcmp(start_screen, "download") == 0)
+        if (std::strcmp(start_screen, "download") == 0) {
             model.screen = launcher::next::Screen::Download;
-        else if (std::strcmp(start_screen, "options") == 0)
+            model.start_catalog_load(false);
+        } else if (std::strcmp(start_screen, "options") == 0) {
             model.screen = launcher::next::Screen::Options;
+        }
     }
 
     SDL_GameController *controller = nullptr;
