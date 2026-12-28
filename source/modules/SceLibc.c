@@ -515,7 +515,14 @@ static bool trace_alloc(void)
 #define GUEST_HEAP_FIRST     (8u << 20)
 #define GUEST_HEAP_ARENA_MAX (64u << 20)
 #define GUEST_HEAP_TOTAL_MAX (192u << 20)
-#define GUEST_HEAP_MALLOC_ALIGN (2 * sizeof(void *))
+/*
+ * Guest heap blocks are 16-byte aligned. Age of Zombies' GXT loader requires
+ * the texture payload (the file buffer plus its 64-byte header) to be 16-byte
+ * aligned; when an `operator new` buffer lands 8 mod 16 it quietly clones an
+ * uninitialised texture descriptor, and the garbage width/height poison the
+ * level's tile-atlas UVs.
+ */
+#define GUEST_HEAP_MALLOC_ALIGN 16
 
 typedef struct {
     VitaMspace mspace;
@@ -605,14 +612,14 @@ static void *guest_heap_alloc(size_t size, size_t alignment)
     if (size == 0)
         size = 1;
 
+    if (alignment < GUEST_HEAP_MALLOC_ALIGN)
+        alignment = GUEST_HEAP_MALLOC_ALIGN;
     pthread_mutex_lock(&g_guest_heap_lock);
     for (;;) {
         for (unsigned int i = g_guest_heap_arenas; i > 0; i--) {
             VitaMspace mspace = g_guest_heap[i - 1].mspace;
 
-            block = alignment > GUEST_HEAP_MALLOC_ALIGN
-                        ? vita_mspace_memalign(mspace, alignment, size)
-                        : vita_mspace_malloc(mspace, size);
+            block = vita_mspace_memalign(mspace, alignment, size);
             if (block)
                 break;
         }
@@ -625,14 +632,10 @@ static void *guest_heap_alloc(size_t size, size_t alignment)
         return block;
 
     /* Out of guest range: a zeroed host block keeps the title running. */
-    if (alignment > GUEST_HEAP_MALLOC_ALIGN) {
-        if (posix_memalign(&block, alignment, size) != 0)
-            return NULL;
-        memset(block, 0, size);
-        return block;
-    }
-
-    return calloc(1, size);
+    if (posix_memalign(&block, alignment, size) != 0)
+        return NULL;
+    memset(block, 0, size);
+    return block;
 }
 
 static void guest_heap_release(void *block)
