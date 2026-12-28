@@ -408,7 +408,7 @@ static void format_hardware_values(char *cpu, size_t cpu_size, char *gpu, size_t
     snprintf(gpu, gpu_size, "%s %s", pct, mhz);
 
     if (g_sample.memory_mhz)
-        snprintf(mhz, sizeof(mhz), "%.1fGHz", (double)g_sample.memory_mhz / 1000.0);
+        snprintf(mhz, sizeof(mhz), "%uMHz", g_sample.memory_mhz);
     else
         snprintf(mhz, sizeof(mhz), "--");
     if (g_sample.memory_pct <= 100u)
