@@ -168,6 +168,8 @@ typedef struct {
     uint32_t draw_index_start;
     uint32_t index_start;
     uint32_t index_count;
+    uint32_t index_min;
+    uint32_t index_max;
     uint32_t vertex_count;
     uint32_t draws;
     uint32_t stream_start[SCE_GXM_MAX_VERTEX_STREAMS];
@@ -209,9 +211,11 @@ typedef struct {
  * two textures on one unit (VitaShell switches between its 512x512 font atlas
  * and small icons), which re-decoded the atlas every frame. The cache is
  * global and bounded instead; entries are keyed by content hash, so a texture
- * that is genuinely rewritten still gets re-uploaded.
+ * that is genuinely rewritten still gets re-uploaded. Worms Revolution Extreme
+ * binds more than 64 distinct textures per frame, so a 64-slot table evicted its
+ * 2048x2048 atlas every frame; the byte budget still bounds GPU memory.
  */
-#define GXM_TEXTURE_CACHE_SLOTS 64
+#define GXM_TEXTURE_CACHE_SLOTS 256
 
 static GxmTextureCache g_texture_cache[GXM_TEXTURE_CACHE_SLOTS];
 static uint64_t g_texture_cache_bytes;
@@ -544,6 +548,8 @@ typedef struct SceGxmRenderTarget {
     GLuint ds_copy_fbo;
     uint32_t ds_copy_width;
     uint32_t ds_copy_height;
+    uint32_t ds_sampled_width;
+    uint32_t ds_sampled_height;
 } SceGxmRenderTarget;
 
 /* Every live target must remain discoverable when its surfaces are sampled. */
@@ -573,14 +579,17 @@ static void gxm_render_target_unregister(SceGxmRenderTarget *rt)
  * target's depth surface, the guest samples that surface, so its contents
  * have to be written back to guest memory.
  */
-static void gxm_ds_note_texture(const void *data)
+static void gxm_ds_note_texture(const void *data, uint32_t width, uint32_t height)
 {
     if (!data)
         return;
 
     for (SceGxmRenderTarget *rt = g_render_targets; rt; rt = rt->next) {
-        if (data == rt->ds_depth_data || data == rt->ds_stencil_data)
+        if (data == rt->ds_depth_data || data == rt->ds_stencil_data) {
             rt->ds_sampled = true;
+            rt->ds_sampled_width = width;
+            rt->ds_sampled_height = height;
+        }
     }
 }
 
@@ -910,7 +919,18 @@ static GxmGlStateCache g_gl_state;
 
 static void gxm_gl_cache_reset(void)
 {
+    GxmGlAttrib attrib[ARRAY_SIZE(g_gl_state.attrib)];
+
+    /*
+     * Depth/stencil export and load bypass the state cache with raw GL calls,
+     * but none of them touch the vertex attribute arrays: those stay whatever
+     * the last draw bound. Forget them here and attributes from an earlier
+     * program's shader can stay enabled in GL without the cache knowing, so
+     * they are never disabled when the next program does not use them.
+     */
+    memcpy(attrib, g_gl_state.attrib, sizeof(attrib));
     memset(&g_gl_state, 0, sizeof(g_gl_state));
+    memcpy(g_gl_state.attrib, attrib, sizeof(attrib));
     g_gl_state.program = UINT_MAX;
     g_gl_state.array_buffer = UINT_MAX;
     g_gl_state.element_buffer = UINT_MAX;
@@ -3001,7 +3021,7 @@ static bool gxm_upload_texture_inner(const SceGxmTextureInner *texture, unsigned
         }
     }
 
-    gxm_ds_note_texture(data);
+    gxm_ds_note_texture(data, width, height);
 
     cache = gxm_texture_cache_find(texture, data, target);
 
@@ -4033,6 +4053,28 @@ static void gxm_bind_vertex_attributes(SceGxmContext *context, const SceGxmVerte
                                        const uint32_t *stream_starts,
                                        const uint32_t *combined_offsets)
 {
+    uint32_t used_locations = 0;
+
+    for (unsigned int i = 0; i < vp->attributeCount; i++) {
+        const SceGxmVertexAttribute *a = &vp->attributes[i];
+        int location;
+
+        if (a->streamIndex >= vp->streamCount ||
+            a->streamIndex >= SCE_GXM_MAX_VERTEX_STREAMS)
+            continue;
+        if (!context->streams[a->streamIndex].data ||
+            !vp->streams[a->streamIndex].stride)
+            continue;
+        location = vita3k_gxm_get_attribute_location(vp->programId->programHeader, a->regIndex);
+        if (location >= 0 && location < 32)
+            used_locations |= 1u << location;
+    }
+    for (unsigned int location = 0; location < 16; location++) {
+        if (!(used_locations & (1u << location)) && g_gl_state.attrib[location].known &&
+            g_gl_state.attrib[location].enabled)
+            gxm_gl_attrib_zero(location);
+    }
+
     for (unsigned int i = 0; i < vp->attributeCount; i++) {
         const SceGxmVertexAttribute *a = &vp->attributes[i];
         const SceGxmVertexStream *s;
@@ -6159,7 +6201,8 @@ fail:
     return false;
 }
 
-static bool gxm_render_target_depth_copy(SceGxmRenderTarget *rt, uint32_t width, uint32_t height)
+static bool gxm_render_target_depth_copy(SceGxmRenderTarget *rt, uint32_t width, uint32_t height,
+                                         uint32_t active_width, uint32_t active_height)
 {
     uint64_t started;
 
@@ -6191,7 +6234,7 @@ static bool gxm_render_target_depth_copy(SceGxmRenderTarget *rt, uint32_t width,
     }
 
     g_gl->glBindFramebuffer(GL_FRAMEBUFFER, rt->ds_copy_fbo);
-    g_gl->glViewport(0, 0, (GLsizei)width, (GLsizei)height);
+    g_gl->glViewport(0, 0, (GLsizei)active_width, (GLsizei)active_height);
     g_gl->glDisable(GL_DEPTH_TEST);
     g_gl->glDisable(GL_STENCIL_TEST);
     g_gl->glDisable(GL_BLEND);
@@ -7604,9 +7647,27 @@ convert_done:
         {
             GxmDsLayout layout = gxm_ds_layout((SceGxmDepthStencilFormat)rt->ds_format);
             bool alias = gxm_depth_alias_enabled() && !rt->ds_cpu_read && rt->ds_sampled &&
-                         layout.depth_bits == 32 && !layout.has_stencil && !layout.packed;
+                         ((layout.depth_bits == 32 && !layout.has_stencil && !layout.packed) ||
+                          (layout.packed && layout.depth_bits == 24));
+            uint32_t copy_width = rt->params.width;
+            uint32_t copy_height = rt->params.height;
 
-            if (alias && gxm_render_target_depth_copy(rt, rt->params.width, rt->params.height)) {
+            if (alias && layout.packed) {
+                uint32_t type = (context->ds_store_surface->zlsControl >>
+                                 SCE_GXM_DEPTH_STENCIL_ZLS_CTRL_TYPE_FORMAT_OFFSET) &
+                                SCE_GXM_DEPTH_STENCIL_ZLS_CTRL_TYPE_MASK;
+
+                if (type == ((uint32_t)SCE_GXM_DEPTH_STENCIL_SURFACE_TILED >> 12)) {
+                    copy_width = gxm_ds_surface_get_stride_in_samples(context->ds_store_surface);
+                    copy_height = gxm_align_up(copy_height, 32);
+                }
+                /* Skip the export only when the sampled texture matches it. */
+                if (rt->ds_sampled_width != copy_width || rt->ds_sampled_height != copy_height)
+                    alias = false;
+            }
+
+            if (alias && gxm_render_target_depth_copy(rt, copy_width, copy_height,
+                                                      rt->params.width, rt->params.height)) {
                 /* The guest samples the exported texture; guest memory stays stale. */
             } else if (rt->ds_sampled) {
                 gxm_ds_store_surface(rt, context->ds_store_surface);
@@ -9807,6 +9868,16 @@ static void gxm_batch_flush(SceGxmContext *context)
                                           batch->gl_index_type,
                                           (const void *)(uintptr_t)index_draw_offset,
                                           (GLsizei)batch->state.instances);
+        else if (g_gl->glDrawRangeElements && batch->index_count &&
+                 (batch->gl_index_type != GL_UNSIGNED_SHORT || batch->index_max < 0xffffu))
+            /*
+             * Passing the exact range lets drivers skip scanning the index
+             * buffer for its min/max (Panfrost otherwise maps and walks every
+             * index of every draw, which dominated Worms on the Orange Pi).
+             */
+            g_gl->glDrawRangeElements(batch->gl_primitive, batch->index_min, batch->index_max,
+                                      (GLsizei)batch->index_count, batch->gl_index_type,
+                                      (const void *)(uintptr_t)index_draw_offset);
         else
             g_gl->glDrawElements(batch->gl_primitive, (GLsizei)batch->index_count,
                                  batch->gl_index_type,
@@ -9883,6 +9954,8 @@ static void gxm_batch_begin(SceGxmContext *context, const GxmLinkedProgram *link
     batch->gl_index_type = gl_index_type;
     batch->gl_primitive = gl_primitive;
     batch->index_count = 0;
+    batch->index_min = 0;
+    batch->index_max = 0;
     batch->vertex_count = 0;
     batch->draws = 0;
     batch->combined = vp && vp->streamCount > 0 &&
@@ -9977,9 +10050,12 @@ static uint32_t gxm_batch_expanded_count(SceGxmPrimitiveType prim, unsigned int 
  */
 static void gxm_batch_write_indices(const void *indexData, SceGxmIndexFormat format,
                                     SceGxmPrimitiveType prim, unsigned int count, uint32_t rebase,
-                                    uint8_t *out, uint32_t index_size)
+                                    uint8_t *out, uint32_t index_size, uint32_t *out_min,
+                                    uint32_t *out_max)
 {
     uint32_t written = 0;
+    uint32_t min_value = ~0u;
+    uint32_t max_value = 0;
 
     for (unsigned int i = 0; i < count; i++) {
         uint32_t index;
@@ -9991,6 +10067,10 @@ static void gxm_batch_write_indices(const void *indexData, SceGxmIndexFormat for
             ((uint16_t *)out)[written] = (uint16_t)emit_value;                                     \
         else                                                                                       \
             ((uint32_t *)out)[written] = emit_value;                                               \
+        if (emit_value < min_value)                                                                \
+            min_value = emit_value;                                                                \
+        if (emit_value > max_value)                                                                \
+            max_value = emit_value;                                                                \
         written++;                                                                                 \
     } while (0)
 
@@ -10024,6 +10104,14 @@ static void gxm_batch_write_indices(const void *indexData, SceGxmIndexFormat for
         }
 #undef EMIT
     }
+    if (!written) {
+        min_value = 0;
+        max_value = 0;
+    }
+    if (out_min)
+        *out_min = min_value;
+    if (out_max)
+        *out_max = max_value;
 }
 
 static bool gxm_batch_append(SceGxmContext *context, uint32_t max_index, const void *indexData,
@@ -10082,8 +10170,21 @@ static bool gxm_batch_append(SceGxmContext *context, uint32_t max_index, const v
         return false;
 
     scratch = context->index_scratch;
-    gxm_batch_write_indices(indexData, batch->state.index_format, batch->state.prim, indexCount,
-                            rebase, scratch, index_size);
+    {
+        uint32_t draw_min, draw_max;
+
+        gxm_batch_write_indices(indexData, batch->state.index_format, batch->state.prim,
+                                indexCount, rebase, scratch, index_size, &draw_min, &draw_max);
+        if (batch->index_count == 0) {
+            batch->index_min = draw_min;
+            batch->index_max = draw_max;
+        } else if (expanded) {
+            if (draw_min < batch->index_min)
+                batch->index_min = draw_min;
+            if (draw_max > batch->index_max)
+                batch->index_max = draw_max;
+        }
+    }
 
     gxm_arena_append(&context->index_arena, scratch, bytes, index_size);
 

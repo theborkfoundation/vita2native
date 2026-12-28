@@ -88,7 +88,8 @@
     X(PFNGLUNIFORM4FVPROC, glUniform4fv)                                                           \
     X(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv)                                               \
     X(PFNGLDRAWELEMENTSPROC, glDrawElements)                                                       \
-    X(PFNGLDRAWELEMENTSINSTANCEDPROC, glDrawElementsInstanced)                                                       \
+    X(PFNGLDRAWRANGEELEMENTSPROC, glDrawRangeElements)                                             \
+    X(PFNGLDRAWELEMENTSINSTANCEDPROC, glDrawElementsInstanced)                                     \
     X(PFNGLDRAWARRAYSPROC, glDrawArrays)                                                           \
     X(PFNGLDEPTHFUNCPROC, glDepthFunc)                                                             \
     X(PFNGLDEPTHMASKPROC, glDepthMask)                                                             \
