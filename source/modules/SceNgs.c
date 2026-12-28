@@ -836,6 +836,7 @@ EXPORT(SceNgs, 0x5551410D, int32_t, sceNgsVoiceGetInfo, SceNgsHVoice voice_handl
     info->num_outputs = 1;
     info->num_patches_per_output =
         voice->patches_per_output > 0 ? (uint32_t)voice->patches_per_output : 1;
+    info->update_passed = ngs_render_voice_update_passed(voice_handle);
 
     {
         int buss = (int)((uintptr_t)voice->definition - VOICE_DEF_BASE);

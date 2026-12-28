@@ -143,6 +143,7 @@ typedef struct {
     /* master buss */
     float *mix;
     int16_t *state;
+    uint32_t update_passed;
 
     void *module_callback;
     void *module_user;
@@ -174,6 +175,35 @@ static RCallback g_callbacks[64];
 static unsigned int g_callback_count;
 static int g_granularity;
 static int g_sample_rate;
+
+/* The Scream voices use the same module 0 layouts as the Simple/Normal player
+   and ATRAC9 voices (player params 0x1015ce6 or ATRAC9 params 0x1015caa). */
+static bool voice_uses_player(int buss)
+{
+    return buss == NGS_BUSS_SIMPLE || buss == NGS_BUSS_SCREAM || buss == NGS_BUSS_NORMAL_PLAYER;
+}
+
+static bool voice_uses_at9(int buss)
+{
+    return buss == NGS_BUSS_SIMPLE_ATRAC9 || buss == NGS_BUSS_ATRAC9 ||
+           buss == NGS_BUSS_SCREAM_ATRAC9;
+}
+
+static bool voice_is_source(int buss)
+{
+    return voice_uses_player(buss) || voice_uses_at9(buss);
+}
+
+static uint32_t voice_channel_count(const RVoice *v)
+{
+    if (!v->params_valid)
+        return 1;
+    if (voice_uses_player(v->buss))
+        return v->params[offsetof(RPlayerParams, channels)] > 1 ? 2 : 1;
+    if (voice_uses_at9(v->buss))
+        return v->params[offsetof(RAt9Params, channels)] > 1 ? 2 : 1;
+    return 1;
+}
 
 static int ngs_render_trace(void)
 {
@@ -429,9 +459,10 @@ void ngs_render_voice_add(uint32_t voice, uint32_t rack, int buss, int channels)
     v->player_buffer = 0;
     v->at9_buffer = 0;
 
-    if (buss == NGS_BUSS_MASTER && g_granularity > 0) {
+    if (!voice_is_source(buss) && g_granularity > 0) {
         v->mix = calloc((size_t)g_granularity * 2, sizeof(float));
-        v->state = calloc((size_t)g_granularity * 2, sizeof(int16_t));
+        if (buss == NGS_BUSS_MASTER)
+            v->state = calloc((size_t)g_granularity * 2, sizeof(int16_t));
     }
 }
 
@@ -480,10 +511,11 @@ void ngs_render_voice_play(uint32_t voice)
     v->at9_loop = 0;
     v->at9_frame_index = 0;
     v->at9_superframe_left = 0;
+    v->at9_ready = false;
     v->player_buffer = 0;
     v->player_position = 0;
-    if ((v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER) && v->params_valid &&
-        v->params[0] == 0xe6 && v->params[1] == 0x5c) {
+    if (voice_uses_player(v->buss) && v->params_valid && v->params[0] == 0xe6 &&
+        v->params[1] == 0x5c) {
         RPlayerParams params;
 
         memcpy(&params, v->params, sizeof(params));
@@ -496,6 +528,7 @@ void ngs_render_voice_play(uint32_t voice)
     v->resample_position = 0.0;
     v->player_samples_since_key_on = 0;
     v->player_bytes_since_key_on = 0;
+    v->update_passed = 0;
     memset(v->adpcm, 0, sizeof(v->adpcm));
 }
 
@@ -770,6 +803,8 @@ static bool at9_step(RVoice *v)
     }
 
     v->at9_position += consumed;
+    v->player_bytes_since_key_on += consumed;
+    v->player_bytes_total += consumed;
 
     frame_samples = (uint32_t)v->at9_info.frameSamples;
     channels = (uint32_t)v->at9_info.channels;
@@ -998,10 +1033,10 @@ static bool voice_render(RVoice *v, float *out, uint32_t frames)
     double ratio = 1.0;
     uint32_t needed = frames;
 
-    if (v->buss == NGS_BUSS_MASTER)
+    if (!voice_is_source(v->buss))
         return false;
 
-    if (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER) {
+    if (voice_uses_player(v->buss)) {
         RPlayerParams params;
 
         if (v->params_valid && v->params[0] == 0xe6 && v->params[1] == 0x5c) {
@@ -1028,9 +1063,9 @@ static bool voice_render(RVoice *v, float *out, uint32_t frames)
     while (v->queue_frames < needed && !v->finished && guard++ < 512) {
         bool progressed;
 
-        if (v->buss == NGS_BUSS_SIMPLE_ATRAC9 || v->buss == NGS_BUSS_ATRAC9)
+        if (voice_uses_at9(v->buss))
             progressed = at9_step(v);
-        else if (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER)
+        else if (voice_uses_player(v->buss))
             progressed = player_step(v);
         else
             break;
@@ -1041,12 +1076,10 @@ static bool voice_render(RVoice *v, float *out, uint32_t frames)
 
     if (ratio == 1.0) {
         uint32_t rendered = queue_take(v, out, frames);
-        if (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER) {
-            uint32_t channels =
-                v->params_valid && v->params[offsetof(RPlayerParams, channels)] > 1 ? 2 : 1;
-            v->player_samples_since_key_on += rendered * channels;
-            v->player_samples_total += rendered * channels;
-        }
+        uint32_t channels = voice_channel_count(v);
+
+        v->player_samples_since_key_on += rendered * channels;
+        v->player_samples_total += rendered * channels;
         return true;
     }
 
@@ -1073,63 +1106,144 @@ static bool voice_render(RVoice *v, float *out, uint32_t frames)
     }
 
     v->resample_position += (double)frames * ratio;
-    if (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER) {
-        uint32_t channels =
-            v->params_valid && v->params[offsetof(RPlayerParams, channels)] > 1 ? 2 : 1;
+    {
+        uint32_t channels = voice_channel_count(v);
+
         v->player_samples_since_key_on += frames * channels;
         v->player_samples_total += frames * channels;
     }
     return true;
 }
 
+static void patch_mix(uint32_t source_index, const float *out, uint32_t frames)
+{
+    uint32_t source_handle = (source_index << 4) | 0x4e470003u;
+
+    for (uint32_t p = 0; p < NGS_R_PATCHES; p++) {
+        RPatch *patch = &g_patches[p];
+        RVoice *dest;
+
+        if (!patch->used || patch->source != source_handle)
+            continue;
+
+        dest = voice_at(patch->dest);
+        if (!dest || !dest->mix || dest == &g_voices[source_index])
+            continue;
+
+        for (uint32_t f = 0; f < frames; f++) {
+            float left = out[f * 2];
+            float right = out[f * 2 + 1];
+
+            dest->mix[f * 2] += left * patch->matrix[0][0] + right * patch->matrix[1][0];
+            dest->mix[f * 2 + 1] += left * patch->matrix[0][1] + right * patch->matrix[1][1];
+        }
+    }
+}
+
 void ngs_render_update(void)
 {
     float out[NGS_R_GRANULARITY_MAX * 2];
+    static uint16_t pending[NGS_R_VOICES];
+    static uint16_t ready[NGS_R_VOICES];
+    static uint8_t processed[NGS_R_VOICES];
+    uint32_t head = 0;
+    uint32_t tail = 0;
 
     if (g_granularity <= 0)
         return;
 
+    memset(pending, 0, sizeof(pending));
+    memset(processed, 0, sizeof(processed));
+
     for (uint32_t i = 0; i < NGS_R_VOICES; i++) {
         RVoice *v = &g_voices[i];
 
-        if (v->used && v->buss == NGS_BUSS_MASTER && v->mix)
+        if (v->used && v->mix)
             memset(v->mix, 0, (size_t)g_granularity * 2 * sizeof(float));
     }
 
+    /* Source voices render this granularity and feed their patches. */
     for (uint32_t i = 0; i < NGS_R_VOICES; i++) {
         RVoice *source = &g_voices[i];
 
-        if (!source->used || !source->playing || source->paused)
+        if (!source->used || !voice_is_source(source->buss))
+            continue;
+        processed[i] = 1;
+        if (!source->playing || source->paused)
             continue;
 
         memset(out, 0, (size_t)g_granularity * 2 * sizeof(float));
         if (!voice_render(source, out, (uint32_t)g_granularity))
             continue;
+        patch_mix(i, out, (uint32_t)g_granularity);
+    }
+
+    /* Buss voices can chain (Age of Zombies: sources -> Reverb/Compressor ->
+       Master). Count the incoming patches from other buss voices so each buss
+       is forwarded only after every upstream buss has contributed its mix. */
+    for (uint32_t p = 0; p < NGS_R_PATCHES; p++) {
+        RPatch *patch = &g_patches[p];
+        uint32_t source_index;
+        uint32_t dest_index;
+        RVoice *source;
+        RVoice *dest;
+
+        if (!patch->used)
+            continue;
+        source_index = (patch->source >> 4) & 0x3ffu;
+        if (source_index >= NGS_R_VOICES)
+            continue;
+        source = &g_voices[source_index];
+        dest = voice_at(patch->dest);
+        if (!source->used || !dest || !dest->mix || voice_is_source(source->buss) ||
+            voice_is_source(dest->buss))
+            continue;
+        dest_index = (patch->dest >> 4) & 0x3ffu;
+        if (dest_index < NGS_R_VOICES && pending[dest_index] < 0xffffu)
+            pending[dest_index]++;
+    }
+
+    for (uint32_t i = 0; i < NGS_R_VOICES; i++) {
+        RVoice *v = &g_voices[i];
+
+        if (v->used && !voice_is_source(v->buss) && pending[i] == 0)
+            ready[tail++] = (uint16_t)i;
+    }
+
+    while (head < tail) {
+        uint32_t i = ready[head++];
+        RVoice *v = &g_voices[i];
+        uint32_t handle = (i << 4) | 0x4e470003u;
+
+        if (processed[i])
+            continue;
+        processed[i] = 1;
+
+        if (v->playing && !v->paused && v->mix)
+            patch_mix(i, v->mix, (uint32_t)g_granularity);
 
         for (uint32_t p = 0; p < NGS_R_PATCHES; p++) {
             RPatch *patch = &g_patches[p];
+            uint32_t dest_index;
             RVoice *dest;
 
-            if (!patch->used || patch->source != ((i << 4) | 0x4e470003u))
+            if (!patch->used || patch->source != handle)
                 continue;
-
             dest = voice_at(patch->dest);
-            if (!dest || !dest->mix)
+            if (!dest || !dest->mix || voice_is_source(dest->buss))
                 continue;
-
-            for (int f = 0; f < g_granularity; f++) {
-                float left = out[f * 2];
-                float right = out[f * 2 + 1];
-
-                dest->mix[f * 2] += left * patch->matrix[0][0] + right * patch->matrix[1][0];
-                dest->mix[f * 2 + 1] += left * patch->matrix[0][1] + right * patch->matrix[1][1];
-            }
+            dest_index = (patch->dest >> 4) & 0x3ffu;
+            if (dest_index < NGS_R_VOICES && pending[dest_index] > 0 &&
+                --pending[dest_index] == 0)
+                ready[tail++] = (uint16_t)dest_index;
         }
     }
 
     for (uint32_t i = 0; i < NGS_R_VOICES; i++) {
         RVoice *v = &g_voices[i];
 
+        if (v->used && v->playing && !v->paused)
+            v->update_passed++;
         if (!v->used || v->buss != NGS_BUSS_MASTER || !v->state || !v->mix)
             continue;
 
@@ -1210,6 +1324,13 @@ void ngs_render_dispatch_callbacks(void)
     }
 }
 
+uint32_t ngs_render_voice_update_passed(uint32_t voice)
+{
+    RVoice *v = voice_at(voice);
+
+    return v ? v->update_passed : 0;
+}
+
 bool ngs_render_get_state(uint32_t voice, uint32_t module, void *dest, uint32_t size)
 {
     RVoice *v = voice_at(voice);
@@ -1218,9 +1339,11 @@ bool ngs_render_get_state(uint32_t voice, uint32_t module, void *dest, uint32_t 
     if (!dest || !size)
         return false;
 
-    if (v && module == 0 && (v->buss == NGS_BUSS_SIMPLE || v->buss == NGS_BUSS_NORMAL_PLAYER)) {
-        /* The guest-visible player state is six 32-bit position and count fields. */
-        uint32_t state[6] = { v->player_position, (uint32_t)v->player_buffer,
+    if (v && module == 0 && (voice_uses_player(v->buss) || voice_uses_at9(v->buss))) {
+        /* The guest-visible player/ATRAC9 state is six 32-bit position fields. */
+        bool at9 = voice_uses_at9(v->buss);
+        uint32_t state[6] = { at9 ? v->at9_position : v->player_position,
+                              (uint32_t)(at9 ? v->at9_buffer : v->player_buffer),
                               v->player_samples_since_key_on, v->player_bytes_since_key_on,
                               v->player_samples_total, v->player_bytes_total };
         memset(dest, 0, size);

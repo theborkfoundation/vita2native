@@ -50,6 +50,8 @@ int32_t sceNgsSystemUpdate(SceNgsHSynSystem system);
 int32_t sceNgsVoiceBypassModule(SceNgsHVoice voice_handle, uint32_t module, uint32_t bypass_flag);
 const SceNgsVoiceDefinition *sceNgsVoiceDefGetMasterBuss(void);
 const SceNgsVoiceDefinition *sceNgsVoiceDefGetSimpleVoice(void);
+const SceNgsVoiceDefinition *sceNgsVoiceDefGetScreamVoice(void);
+const SceNgsVoiceDefinition *sceNgsVoiceDefGetCompressorBuss(void);
 const SceNgsVoiceDefinition *sceNgsVoiceDefGetTemplate1(void);
 int32_t sceNgsVoiceGetInfo(SceNgsHVoice voice_handle, SceNgsVoiceInfo *info);
 int32_t sceNgsVoiceGetModuleBypass(SceNgsHVoice voice_handle, uint32_t module,
@@ -282,6 +284,150 @@ static int run_hevag_render_test(void)
     return 0;
 }
 
+/* Age of Zombies routes Scream voices through a compressor buss into the
+   master buss, and polls the voice's state and update flag to stream buffers. */
+static int run_scream_chain_test(void)
+{
+    SceNgsSystemInitParams init = {
+        .max_racks = 4,
+        .max_voices = 8,
+        .granularity = 1024,
+        .sample_rate = 48000,
+        .reserved = 0,
+    };
+    SceNgsRackDescription master_desc = {
+        .voice_definition = sceNgsVoiceDefGetMasterBuss(),
+        .voice_count = 1,
+        .channels_per_voice = 2,
+        .max_patches_per_input = 4,
+        .patches_per_output = 4,
+        .user_data = NULL,
+    };
+    SceNgsRackDescription compressor_desc = {
+        .voice_definition = sceNgsVoiceDefGetCompressorBuss(),
+        .voice_count = 1,
+        .channels_per_voice = 2,
+        .max_patches_per_input = 4,
+        .patches_per_output = 4,
+        .user_data = NULL,
+    };
+    SceNgsRackDescription scream_desc = {
+        .voice_definition = sceNgsVoiceDefGetScreamVoice(),
+        .voice_count = 1,
+        .channels_per_voice = 2,
+        .max_patches_per_input = 4,
+        .patches_per_output = 4,
+        .user_data = NULL,
+    };
+    SceNgsPatchSetupInfo setup = { 0, 0, -1, 0, 0 };
+    SceNgsVolumeMatrix identity;
+    SceNgsBufferInfo buffer_info;
+    SceNgsBufferInfo params_buffer;
+    SceNgsVoiceInfo voice_info;
+    SceNgsHSynSystem system;
+    SceNgsHRack master_rack, compressor_rack, scream_rack;
+    SceNgsHVoice master, compressor, scream;
+    SceNgsHPatch patch;
+    TestPlayerParams *params;
+    uint32_t size;
+    void *system_mem, *master_mem, *compressor_mem, *scream_mem;
+    uint8_t *samples;
+    int16_t state[1024 * 2];
+    uint32_t player_state[6];
+    uint8_t *frame;
+
+    REQUIRE(sceNgsSystemGetRequiredMemorySize(&init, &size) == 0);
+    system_mem = malloc(size);
+    REQUIRE(system_mem != NULL);
+    REQUIRE(sceNgsSystemInit(system_mem, size, &init, &system) == 0);
+
+    REQUIRE(sceNgsRackGetRequiredMemorySize(system, &master_desc, &size) == 0);
+    master_mem = malloc(size);
+    REQUIRE(master_mem != NULL);
+    buffer_info.data = master_mem;
+    buffer_info.size = size;
+    REQUIRE(sceNgsRackInit(system, &buffer_info, &master_desc, &master_rack) == 0);
+    REQUIRE(sceNgsRackGetVoiceHandle(master_rack, 0, &master) == 0);
+
+    REQUIRE(sceNgsRackGetRequiredMemorySize(system, &compressor_desc, &size) == 0);
+    compressor_mem = malloc(size);
+    REQUIRE(compressor_mem != NULL);
+    buffer_info.data = compressor_mem;
+    buffer_info.size = size;
+    REQUIRE(sceNgsRackInit(system, &buffer_info, &compressor_desc, &compressor_rack) == 0);
+    REQUIRE(sceNgsRackGetVoiceHandle(compressor_rack, 0, &compressor) == 0);
+
+    REQUIRE(sceNgsRackGetRequiredMemorySize(system, &scream_desc, &size) == 0);
+    scream_mem = malloc(size);
+    REQUIRE(scream_mem != NULL);
+    buffer_info.data = scream_mem;
+    buffer_info.size = size;
+    REQUIRE(sceNgsRackInit(system, &buffer_info, &scream_desc, &scream_rack) == 0);
+    REQUIRE(sceNgsRackGetVoiceHandle(scream_rack, 0, &scream) == 0);
+
+    memset(&identity, 0, sizeof(identity));
+    identity.matrix[0][0] = 1.0f;
+    identity.matrix[1][1] = 1.0f;
+    setup.source_voice = scream;
+    setup.destination_voice = compressor;
+    REQUIRE(sceNgsPatchCreateRouting(&setup, &patch) == 0);
+    REQUIRE(sceNgsVoicePatchSetVolumesMatrix(patch, &identity) == 0);
+    setup.source_voice = compressor;
+    setup.destination_voice = master;
+    REQUIRE(sceNgsPatchCreateRouting(&setup, &patch) == 0);
+    REQUIRE(sceNgsVoicePatchSetVolumesMatrix(patch, &identity) == 0);
+
+    samples = alloc_guest_bytes(64 * 16);
+    REQUIRE(samples != NULL);
+    memset(samples, 0, 64 * 16);
+    frame = samples + 40 * 16;
+    frame[0] = 0x08;
+    frame[1] = 0x00;
+    memset(frame + 2, 0x77, 14);
+
+    REQUIRE(sceNgsVoiceLockParams(scream, 0, 0x01015CE6, &params_buffer) == 0);
+    params = params_buffer.data;
+    memset(params, 0, sizeof(*params));
+    params->id = 0x01015CE6;
+    params->size = sizeof(*params);
+    params->buffers[0].buffer = (uint32_t)(uintptr_t)samples;
+    params->buffers[0].bytes = 64 * 16;
+    params->buffers[0].next_buffer = -1;
+    params->playback_frequency = 48000.0f;
+    params->playback_scalar = 1.0f;
+    params->channels = 1;
+    params->type = 1; /* HEVAG */
+    REQUIRE(sceNgsVoiceUnlockParams(scream, 0) == 0);
+    REQUIRE(sceNgsVoicePlay(scream) == 0);
+    REQUIRE(sceNgsVoicePlay(compressor) == 0);
+
+    REQUIRE(sceNgsSystemUpdate(system) == 0);
+    REQUIRE(sceNgsVoiceGetInfo(scream, &voice_info) == 0);
+    REQUIRE(voice_info.update_passed > 0);
+    REQUIRE(sceNgsVoiceGetStateData(scream, 0, player_state, sizeof(player_state)) == 0);
+    REQUIRE(player_state[0] == 64 * 16 && player_state[1] == 0);
+    REQUIRE(player_state[2] == 1024 && player_state[3] == 64 * 16);
+    REQUIRE(player_state[4] == player_state[2] && player_state[5] == player_state[3]);
+    REQUIRE(sceNgsVoiceGetInfo(compressor, &voice_info) == 0);
+    REQUIRE(voice_info.update_passed > 0);
+
+    REQUIRE(sceNgsSystemUpdate(system) == 0);
+    REQUIRE(sceNgsVoiceGetStateData(master, 1, state, sizeof(state)) == 0);
+    REQUIRE(state[95 * 2] == 0 && state[96 * 2] == 112 && state[96 * 2 + 1] == 112);
+    REQUIRE(state[123 * 2] == 112 && state[124 * 2] == 0);
+
+    REQUIRE(sceNgsRackRelease(scream_rack, NULL) == 0);
+    REQUIRE(sceNgsRackRelease(compressor_rack, NULL) == 0);
+    REQUIRE(sceNgsRackRelease(master_rack, NULL) == 0);
+    REQUIRE(sceNgsSystemRelease(system) == 0);
+    free(system_mem);
+    free(master_mem);
+    free(compressor_mem);
+    free(scream_mem);
+    free_guest_bytes(samples, 64 * 16);
+    return 0;
+}
+
 int main(void)
 {
     SceNgsSystemInitParams params = {
@@ -489,6 +635,7 @@ int main(void)
     REQUIRE(sceNgsVoicePlay((SceNgsHVoice)0x12345678u) == SCE_NGS_ERROR_INVALID_HANDLE);
 
     REQUIRE(run_hevag_render_test() == 0);
+    REQUIRE(run_scream_chain_test() == 0);
 
     puts("ngs_smoke: ok");
     return 0;

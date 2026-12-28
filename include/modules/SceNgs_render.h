@@ -50,6 +50,7 @@ void ngs_render_patch_volume(uint32_t patch, const float matrix[2][2]);
 void ngs_render_update(void);
 void ngs_render_dispatch_callbacks(void);
 bool ngs_render_get_state(uint32_t voice, uint32_t module, void *dest, uint32_t size);
+uint32_t ngs_render_voice_update_passed(uint32_t voice);
 
 /* Number of modules a buss type exposes (module 0 is the source/player). */
 int ngs_render_module_count(int buss);
