@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "frame_profile.h"
@@ -1345,11 +1346,22 @@ void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, 
     g->overlay_serial = serial;
 }
 
+static uint64_t present_now_ns(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
 void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int width, int height)
 {
     HostGles *g = device->impl;
     EGLSurface surface;
     EGLint window_width = 0, window_height = 0;
+    const bool debug_present = vita2native_env_flag("VITA2NATIVE_DEBUG_PRESENT");
+    uint64_t t_start = debug_present ? present_now_ns() : 0;
+    uint64_t t_draw = 0;
 
     if (!g || !texture || width <= 0 || height <= 0)
         return;
@@ -1424,10 +1436,11 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
         gles_draw_overlay(g, window_width, window_height, viewport_y);
     }
 
-    if (vita2native_env_flag("VITA2NATIVE_DEBUG_PRESENT")) {
+    if (debug_present) {
         static unsigned int logged;
         GLenum error = g->glGetError();
 
+        t_draw = present_now_ns();
         if (logged < 20) {
             fprintf(stderr, "SceGxm present texture %u %dx%d: window %dx%d error 0x%x\n",
                     texture, width, height, (int)window_width, (int)window_height, error);
@@ -1442,8 +1455,31 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
      * order already guarantees the blit reads this frame's contents, so skip
      * the drain and let the CPU run ahead.
      */
-    if (!g->eglSwapBuffers(g->display, surface))
+    if (!g->eglSwapBuffers(g->display, surface)) {
         fprintf(stderr, "vita2native: eglSwapBuffers failed: 0x%x\n", g->eglGetError());
-    else if (g->kms)
+    } else if (g->kms) {
+        uint64_t t_swap = debug_present ? present_now_ns() : 0;
+
         host_kms_present_flip(g->kms);
+        if (debug_present) {
+            static uint64_t draw_ns, swap_ns, flip_ns, total_ns;
+            static unsigned int frames;
+            uint64_t done = present_now_ns();
+
+            draw_ns += t_draw - t_start;
+            swap_ns += t_swap - t_draw;
+            flip_ns += done - t_swap;
+            total_ns += done - t_start;
+            frames++;
+            if (frames >= 120) {
+                fprintf(stderr,
+                        "vita2native: present split (%u frames): draw %.2f ms, swap %.2f ms, "
+                        "kms %.2f ms, total %.2f ms\n",
+                        frames, (double)draw_ns / frames / 1e6, (double)swap_ns / frames / 1e6,
+                        (double)flip_ns / frames / 1e6, (double)total_ns / frames / 1e6);
+                draw_ns = swap_ns = flip_ns = total_ns = 0;
+                frames = 0;
+            }
+        }
+    }
 }
