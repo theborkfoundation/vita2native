@@ -222,39 +222,19 @@ void sync_settings_modal(const Model &model, float progress)
         const bool focused = i == model.settings_focus;
         style_card(row.root, focused, 5.0f);
 
-        if (row.mode_pill && i == 2) {
-            const MsaaMode mode = game.settings.msaa;
-            static constexpr const char *kModeText[] = { "Auto", "On", "Off" };
-            set_text(row.mode_label, kModeText[static_cast<int>(mode)]);
-            if (mode == MsaaMode::On) {
-                set_bg(row.mode_pill, color_accent, 255);
-                set_border(row.mode_pill, color_bg, 0, 0);
-                lv_obj_set_style_text_color(row.mode_label, C(color_bg), 0);
-            } else if (mode == MsaaMode::Off) {
-                set_bg(row.mode_pill, color_surface, 255);
-                set_border(row.mode_pill, color_border_strong, 255, S_border(1));
-                lv_obj_set_style_text_color(row.mode_label, C(color_text_mute), 0);
+        if (row.mode_pill) {
+            if (i == 2) {
+                const MsaaMode mode = game.settings.msaa;
+                static constexpr const char *kModeText[] = { "Auto", "On", "Off" };
+                set_text(row.mode_label, kModeText[static_cast<int>(mode)]);
             } else {
-                set_bg(row.mode_pill, color_surface_3, 255);
-                set_border(row.mode_pill, color_border_strong, 255, S_border(1));
-                lv_obj_set_style_text_color(row.mode_label, C(color_text_dim), 0);
+                set_text(row.mode_label, overlay_mode_label(game.settings.overlay));
             }
-        } else if (row.mode_pill) {
-            const OverlayMode mode = game.settings.overlay;
-            set_text(row.mode_label, overlay_mode_label(mode));
-            if (mode == OverlayMode::Stats) {
-                set_bg(row.mode_pill, color_accent, 255);
-                set_border(row.mode_pill, color_bg, 0, 0);
-                lv_obj_set_style_text_color(row.mode_label, C(color_bg), 0);
-            } else if (mode == OverlayMode::None) {
-                set_bg(row.mode_pill, color_surface, 255);
-                set_border(row.mode_pill, color_border_strong, 255, S_border(1));
-                lv_obj_set_style_text_color(row.mode_label, C(color_text_mute), 0);
-            } else {
-                set_bg(row.mode_pill, color_surface_3, 255);
-                set_border(row.mode_pill, color_border_strong, 255, S_border(1));
-                lv_obj_set_style_text_color(row.mode_label, C(color_text_dim), 0);
-            }
+            /* The label already shows the current mode; keep every value
+               visually identical instead of accent-highlighting one of them. */
+            set_bg(row.mode_pill, color_surface_3, 255);
+            set_border(row.mode_pill, color_border_strong, 255, S_border(1));
+            lv_obj_set_style_text_color(row.mode_label, C(color_text_dim), 0);
         } else {
             const bool enabled = game.settings.value_at(i);
             set_bg(row.switch_track, enabled ? color_accent : 0x27272a, 255);
