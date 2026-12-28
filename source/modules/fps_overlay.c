@@ -3,9 +3,11 @@
  *
  * A compact monochrome key/value readout in the launcher's 640x117 bottom
  * overlay area (and a 232x105 pane for headless framebuffer captures). Keys
- * are tinted grey by group, values are near-white; both use the same 10 px
- * JetBrains Mono Nerd Font.
+ * are tinted grey by group, values are near-white. Text is rasterized from the
+ * embedded JetBrains Mono Nerd Font at 10 px (the CSS em size) with 4x
+ * supersampling and box-filtered alpha for crisp, smooth small-size glyphs.
  */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,7 +17,7 @@
 #include "modules/fps_overlay.h"
 #include "overlay.h"
 #include "v2n_stats_font.h"
-#include "v2n_stats_medium_font.h"
+#include "v2n_stats_bold_font.h"
 
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -36,7 +38,7 @@ typedef struct {
     uint8_t r, g, b;
 } StatsColor;
 
-static const StatsColor COLOR_BG = { 5, 5, 5 };
+static const StatsColor COLOR_BG = { 0, 0, 0 };
 static const StatsColor COLOR_DIV = { 38, 38, 38 };
 static const StatsColor COLOR_VALUE = { 250, 250, 250 };
 static const StatsColor COLOR_HW = { 157, 177, 198 };
@@ -56,14 +58,17 @@ static bool g_has_sample;
 static bool g_image_dirty = true;
 
 static stbtt_fontinfo g_font_regular;
-static stbtt_fontinfo g_font_medium;
+static stbtt_fontinfo g_font_bold;
 static float g_font_scale;
+static float g_font_scale_bold;
 static float g_font_ascent;
+static float g_font_descent;
+static int g_font_baseline;
 static bool g_fonts_ready;
 static bool g_fonts_failed;
 
 typedef struct {
-    int medium;
+    int bold;
     int codepoint;
     int w, h, xoff, yoff, adv;
     unsigned char *bitmap;
@@ -149,17 +154,21 @@ static bool fonts_init(void)
 
     if (!stbtt_InitFont(&g_font_regular, v2n_stats_font,
                         stbtt_GetFontOffsetForIndex(v2n_stats_font, 0)) ||
-        !stbtt_InitFont(&g_font_medium, v2n_stats_medium_font,
-                        stbtt_GetFontOffsetForIndex(v2n_stats_medium_font, 0))) {
+        !stbtt_InitFont(&g_font_bold, v2n_stats_bold_font,
+                        stbtt_GetFontOffsetForIndex(v2n_stats_bold_font, 0))) {
         g_fonts_failed = true;
         return false;
     }
 
-    g_font_scale = stbtt_ScaleForPixelHeight(&g_font_regular, STATS_FONT_PX);
+    g_font_scale = stbtt_ScaleForMappingEmToPixels(&g_font_regular, STATS_FONT_PX);
+    g_font_scale_bold = stbtt_ScaleForMappingEmToPixels(&g_font_bold, STATS_FONT_PX);
     {
         int ascent = 0, descent = 0, line_gap = 0;
         stbtt_GetFontVMetrics(&g_font_regular, &ascent, &descent, &line_gap);
         g_font_ascent = (float)ascent * g_font_scale;
+        g_font_descent = (float)descent * g_font_scale;
+        g_font_baseline =
+            (int)(((float)STATS_LINE_H + g_font_ascent + g_font_descent) * 0.5f + 0.5f);
     }
     g_fonts_ready = true;
     return true;
@@ -190,12 +199,103 @@ static int utf8_next(const unsigned char **text)
     return cp;
 }
 
-static StatsGlyph *glyph_get(int medium, int codepoint)
+#define STATS_SUPERSAMPLE 4
+
+static int floor_div(int value, int divisor)
 {
-    stbtt_fontinfo *font = medium ? &g_font_medium : &g_font_regular;
+    int q = value / divisor;
+    int r = value % divisor;
+
+    if (r != 0 && value < 0)
+        q--;
+    return q;
+}
+
+static int ceil_div(int value, int divisor)
+{
+    return -floor_div(-value, divisor);
+}
+
+static unsigned char *rasterize_glyph(stbtt_fontinfo *font, int codepoint, float scale,
+                                      int *out_w, int *out_h, int *out_xoff, int *out_yoff)
+{
+    const int ss = STATS_SUPERSAMPLE;
+    float hi_scale = scale * (float)ss;
+    int hi_w = 0, hi_h = 0, hi_xoff = 0, hi_yoff = 0;
+    unsigned char *hi;
+    int log_x0, log_y0, log_x1, log_y1;
+    int w, h;
+    unsigned char *bitmap;
+
+    hi = stbtt_GetCodepointBitmap(font, hi_scale, hi_scale, codepoint, &hi_w, &hi_h, &hi_xoff,
+                                  &hi_yoff);
+    if (!hi || hi_w <= 0 || hi_h <= 0) {
+        if (hi)
+            stbtt_FreeBitmap(hi, NULL);
+        return NULL;
+    }
+
+    log_x0 = floor_div(hi_xoff, ss);
+    log_y0 = floor_div(hi_yoff, ss);
+    log_x1 = ceil_div(hi_xoff + hi_w, ss);
+    log_y1 = ceil_div(hi_yoff + hi_h, ss);
+    w = log_x1 - log_x0;
+    h = log_y1 - log_y0;
+    bitmap = calloc((size_t)w * (size_t)h, 1);
+    if (bitmap) {
+        for (int y = 0; y < h; y++) {
+            int sy0 = (log_y0 + y) * ss - hi_yoff;
+
+            for (int x = 0; x < w; x++) {
+                int sx0 = (log_x0 + x) * ss - hi_xoff;
+                int sum = 0;
+
+                for (int dy = 0; dy < ss; dy++) {
+                    int sy = sy0 + dy;
+
+                    if (sy < 0 || sy >= hi_h)
+                        continue;
+                    for (int dx = 0; dx < ss; dx++) {
+                        int sx = sx0 + dx;
+
+                        if (sx >= 0 && sx < hi_w)
+                            sum += hi[(size_t)sy * (size_t)hi_w + (size_t)sx];
+                    }
+                }
+                {
+                    int coverage = (sum + (ss * ss) / 2) / (ss * ss);
+                    /* Unhinted 10 px stems fade between pixels; a mild
+                       gamma/contrast lift keeps them crisp on black. */
+                    double value = pow((double)coverage / 255.0, 0.78);
+                    int alpha;
+
+                    value = (value - 0.04) / (0.72 - 0.04);
+                    if (value < 0.0)
+                        value = 0.0;
+                    if (value > 1.0)
+                        value = 1.0;
+                    alpha = (int)(value * 255.0 + 0.5);
+                    bitmap[(size_t)y * (size_t)w + (size_t)x] = (unsigned char)alpha;
+                }
+            }
+        }
+    }
+    stbtt_FreeBitmap(hi, NULL);
+    if (!bitmap)
+        return NULL;
+    *out_w = w;
+    *out_h = h;
+    *out_xoff = log_x0;
+    *out_yoff = log_y0;
+    return bitmap;
+}
+
+static StatsGlyph *glyph_get(int bold, int codepoint)
+{
+    stbtt_fontinfo *font = bold ? &g_font_bold : &g_font_regular;
 
     for (unsigned int i = 0; i < g_glyph_count; i++) {
-        if (g_glyphs[i].medium == medium && g_glyphs[i].codepoint == codepoint)
+        if (g_glyphs[i].bold == bold && g_glyphs[i].codepoint == codepoint)
             return &g_glyphs[i];
     }
     if (g_glyph_count >= sizeof(g_glyphs) / sizeof(g_glyphs[0]))
@@ -203,37 +303,27 @@ static StatsGlyph *glyph_get(int medium, int codepoint)
 
     StatsGlyph *glyph = &g_glyphs[g_glyph_count++];
     memset(glyph, 0, sizeof(*glyph));
-    glyph->medium = medium;
+    glyph->bold = bold;
     glyph->codepoint = codepoint;
 
     int advance = 0, lsb = 0;
+    float scale = bold ? g_font_scale_bold : g_font_scale;
     stbtt_GetCodepointHMetrics(font, codepoint, &advance, &lsb);
-    glyph->adv = (int)((float)advance * g_font_scale + 0.5f);
+    glyph->adv = (int)((float)advance * scale + 0.5f);
     if (codepoint != ' ') {
-        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        stbtt_GetCodepointBitmapBox(font, codepoint, g_font_scale, g_font_scale, &x0, &y0, &x1,
-                                    &y1);
-        glyph->w = x1 - x0;
-        glyph->h = y1 - y0;
-        glyph->xoff = x0;
-        glyph->yoff = y0;
-        if (glyph->w > 0 && glyph->h > 0) {
-            glyph->bitmap = malloc((size_t)glyph->w * (size_t)glyph->h);
-            if (glyph->bitmap)
-                stbtt_MakeCodepointBitmap(font, glyph->bitmap, glyph->w, glyph->h, glyph->w,
-                                          g_font_scale, g_font_scale, codepoint);
-        }
+        glyph->bitmap = rasterize_glyph(font, codepoint, scale, &glyph->w, &glyph->h,
+                                        &glyph->xoff, &glyph->yoff);
     }
     return glyph;
 }
 
-static int text_width(const char *text, int medium)
+static int text_width(const char *text, int bold)
 {
     int width = 0;
     const unsigned char *p = (const unsigned char *)text;
 
     while (*p) {
-        StatsGlyph *glyph = glyph_get(medium, utf8_next(&p));
+        StatsGlyph *glyph = glyph_get(bold, utf8_next(&p));
         if (!glyph)
             break;
         width += glyph->adv;
@@ -242,14 +332,14 @@ static int text_width(const char *text, int medium)
 }
 
 static void draw_text(uint32_t *pixels, int width, int height, int pitch, int x, int y_top,
-                      const char *text, StatsColor color, int medium)
+                      const char *text, StatsColor color, int bold)
 {
-    int baseline = y_top + (int)(g_font_ascent + 0.5f);
+    int baseline = y_top + g_font_baseline;
     int pen = x;
     const unsigned char *p = (const unsigned char *)text;
 
     while (*p) {
-        StatsGlyph *glyph = glyph_get(medium, utf8_next(&p));
+        StatsGlyph *glyph = glyph_get(bold, utf8_next(&p));
         if (!glyph)
             break;
         if (glyph->bitmap) {

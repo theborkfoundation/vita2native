@@ -180,13 +180,13 @@ add_custom_command(OUTPUT "${VITA2NATIVE_STATS_FONT_HEADER}"
     DEPENDS "${CMAKE_SOURCE_DIR}/source/launcher/assets/JetBrainsMonoNerdFontMono-Regular.ttf"
             "${CMAKE_SOURCE_DIR}/source/launcher/embed_asset.py"
     VERBATIM)
-set(VITA2NATIVE_STATS_MEDIUM_HEADER "${CMAKE_BINARY_DIR}/generated/v2n_stats_medium_font.h")
-add_custom_command(OUTPUT "${VITA2NATIVE_STATS_MEDIUM_HEADER}"
+set(VITA2NATIVE_STATS_BOLD_HEADER "${CMAKE_BINARY_DIR}/generated/v2n_stats_bold_font.h")
+add_custom_command(OUTPUT "${VITA2NATIVE_STATS_BOLD_HEADER}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/generated"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/source/launcher/embed_asset.py"
-            "${CMAKE_SOURCE_DIR}/source/launcher/assets/JetBrainsMonoNerdFontMono-Medium.ttf"
-            "${VITA2NATIVE_STATS_MEDIUM_HEADER}" v2n_stats_medium_font
-    DEPENDS "${CMAKE_SOURCE_DIR}/source/launcher/assets/JetBrainsMonoNerdFontMono-Medium.ttf"
+            "${CMAKE_SOURCE_DIR}/source/launcher/assets/JetBrainsMonoNerdFontMono-Bold.ttf"
+            "${VITA2NATIVE_STATS_BOLD_HEADER}" v2n_stats_bold_font
+    DEPENDS "${CMAKE_SOURCE_DIR}/source/launcher/assets/JetBrainsMonoNerdFontMono-Bold.ttf"
             "${CMAKE_SOURCE_DIR}/source/launcher/embed_asset.py"
     VERBATIM)
 
@@ -210,7 +210,7 @@ set(VITA2NATIVE_HOST_GFX_SOURCES
     source/host/host_overlay_image.c
     "${VITA2NATIVE_OVERLAY_HEADER}"
     "${VITA2NATIVE_STATS_FONT_HEADER}"
-    "${VITA2NATIVE_STATS_MEDIUM_HEADER}"
+    "${VITA2NATIVE_STATS_BOLD_HEADER}"
     "${VITA2NATIVE_SERIF_FONT_HEADER}"
     source/host/host_kms_present.c
     source/host/host_gfx_null.c
