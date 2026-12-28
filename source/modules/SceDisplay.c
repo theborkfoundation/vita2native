@@ -397,6 +397,247 @@ static uint32_t available_memory_mb(void)
     return (uint32_t)(kb / 1024);
 }
 
+static bool read_number_file(const char *path, double *value)
+{
+    FILE *file = fopen(path, "r");
+
+    if (!file)
+        return false;
+    if (fscanf(file, "%lf", value) != 1) {
+        fclose(file);
+        return false;
+    }
+    fclose(file);
+    return true;
+}
+
+static const char *gpu_devfreq_name(const char *name)
+{
+    if (strcasestr(name, "gpu") || strcasestr(name, "mali") || strcasestr(name, "kgsl"))
+        return name;
+    return NULL;
+}
+
+/* Find a GPU devfreq entry under the common Linux/embedded locations. */
+static bool gpu_devfreq_path(char *out, size_t out_size, const char *leaf)
+{
+    static const char *const roots[] = { "/sys/class/devfreq", "/sys/devices/platform" };
+    DIR *dir;
+
+    for (size_t r = 0; r < sizeof(roots) / sizeof(roots[0]); r++) {
+        dir = opendir(roots[r]);
+        if (!dir)
+            continue;
+        struct dirent *entry;
+        while ((entry = readdir(dir))) {
+            if (entry->d_name[0] == '.')
+                continue;
+            if (r == 0) {
+                if (!gpu_devfreq_name(entry->d_name))
+                    continue;
+                snprintf(out, out_size, "%s/%s/%s", roots[r], entry->d_name, leaf);
+                closedir(dir);
+                return true;
+            }
+            if (!gpu_devfreq_name(entry->d_name))
+                continue;
+            char devdir[PATH_MAX];
+            snprintf(devdir, sizeof(devdir), "%s/%s/devfreq", roots[r], entry->d_name);
+            DIR *sub = opendir(devdir);
+            if (!sub)
+                continue;
+            struct dirent *subentry;
+            while ((subentry = readdir(sub))) {
+                if (subentry->d_name[0] == '.')
+                    continue;
+                snprintf(out, out_size, "%s/%s/%s", devdir, subentry->d_name, leaf);
+                closedir(sub);
+                closedir(dir);
+                return true;
+            }
+            closedir(sub);
+        }
+        closedir(dir);
+    }
+
+    dir = opendir("/sys/devices/platform/soc");
+    if (dir) {
+        struct dirent *entry;
+        while ((entry = readdir(dir))) {
+            if (!gpu_devfreq_name(entry->d_name))
+                continue;
+            char socdir[PATH_MAX];
+            snprintf(socdir, sizeof(socdir), "/sys/devices/platform/soc/%s/devfreq",
+                     entry->d_name);
+            DIR *sub = opendir(socdir);
+            if (!sub)
+                continue;
+            struct dirent *subentry;
+            while ((subentry = readdir(sub))) {
+                if (subentry->d_name[0] == '.')
+                    continue;
+                snprintf(out, out_size, "%s/%s/%s", socdir, subentry->d_name, leaf);
+                closedir(sub);
+                closedir(dir);
+                return true;
+            }
+            closedir(sub);
+        }
+        closedir(dir);
+    }
+    return false;
+}
+
+static uint32_t gpu_clock_mhz(void)
+{
+    char path[PATH_MAX];
+    double hz = 0;
+
+    if (gpu_devfreq_path(path, sizeof(path), "cur_freq") &&
+        read_number_file(path, &hz) && hz > 0)
+        return (uint32_t)(hz / 1000000.0);
+    static const char *const fallbacks[] = {
+        "/sys/devices/platform/ff400000.gpu/devfreq/ff400000.gpu/cur_freq",
+        "/sys/devices/platform/soc/1800000.gpu/devfreq/1800000.gpu/cur_freq",
+        "/sys/kernel/debug/clk/clk_gpu/clk_rate",
+        "/sys/kernel/debug/clk/gpu/clk_rate",
+    };
+    for (size_t i = 0; i < sizeof(fallbacks) / sizeof(fallbacks[0]); i++) {
+        if (read_number_file(fallbacks[i], &hz) && hz > 0)
+            return (uint32_t)(hz / 1000000.0);
+    }
+    return 0;
+}
+
+static int gpu_utilization_pct(void)
+{
+    static const char *const direct[] = {
+        "/sys/kernel/debug/mali0/gpu_utilization",
+        "/sys/kernel/debug/mali0/utilization",
+        "/sys/kernel/debug/mali/gpu_utilization",
+        "/sys/class/drm/card0/device/gpu_busy_percent",
+        "/sys/devices/platform/ff400000.gpu/gpu_utilization",
+        "/sys/devices/platform/ff400000.gpu/utilization",
+    };
+    double value = 0;
+    char path[PATH_MAX];
+
+    for (size_t i = 0; i < sizeof(direct) / sizeof(direct[0]); i++) {
+        if (read_number_file(direct[i], &value) && value >= 0) {
+            if (value > 100)
+                value = 100;
+            return (int)(value + 0.5);
+        }
+    }
+    if (gpu_devfreq_path(path, sizeof(path), "load") &&
+        read_number_file(path, &value) && value >= 0) {
+        if (value > 100)
+            value = 100;
+        return (int)(value + 0.5);
+    }
+    return -1;
+}
+
+static uint32_t memory_used_pct(void)
+{
+    FILE *file = fopen("/proc/meminfo", "r");
+    char line[256];
+    unsigned long long total_kb = 0, available_kb = 0;
+
+    if (!file)
+        return 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "MemTotal: %llu kB", &total_kb) == 1)
+            continue;
+        if (sscanf(line, "MemAvailable: %llu kB", &available_kb) == 1)
+            continue;
+    }
+    fclose(file);
+    if (!total_kb || available_kb > total_kb)
+        return 0;
+    return (uint32_t)(((total_kb - available_kb) * 100ull + total_kb / 2) / total_kb);
+}
+
+static int system_temp_c(void)
+{
+    DIR *dir = opendir("/sys/class/thermal");
+    long max_milli = 0;
+
+    if (dir) {
+        struct dirent *entry;
+        while ((entry = readdir(dir))) {
+            if (strncmp(entry->d_name, "thermal_zone", 12) != 0)
+                continue;
+            char path[PATH_MAX];
+            snprintf(path, sizeof(path), "/sys/class/thermal/%s/temp", entry->d_name);
+            double value = 0;
+            if (read_number_file(path, &value) && value > (double)max_milli)
+                max_milli = (long)value;
+        }
+        closedir(dir);
+    }
+    if (max_milli <= 0) {
+        dir = opendir("/sys/class/hwmon");
+        if (dir) {
+            struct dirent *entry;
+            while ((entry = readdir(dir))) {
+                if (entry->d_name[0] == '.')
+                    continue;
+                char path[PATH_MAX];
+                snprintf(path, sizeof(path), "/sys/class/hwmon/%s/temp1_input", entry->d_name);
+                double value = 0;
+                if (read_number_file(path, &value) && value > (double)max_milli)
+                    max_milli = (long)value;
+            }
+            closedir(dir);
+        }
+    }
+    if (max_milli > 0)
+        return (int)((max_milli + 500) / 1000);
+    return -1;
+}
+
+#define OVERLAY_FRAME_HISTORY 240
+static double g_frame_ms_history[OVERLAY_FRAME_HISTORY];
+static unsigned int g_frame_ms_count;
+static unsigned int g_frame_ms_pos;
+static uint64_t g_frame_ms_last_ns;
+
+static void frame_time_history_push(uint64_t now_ns)
+{
+    if (g_frame_ms_last_ns && now_ns > g_frame_ms_last_ns) {
+        g_frame_ms_history[g_frame_ms_pos] =
+            (double)(now_ns - g_frame_ms_last_ns) / 1000000.0;
+        g_frame_ms_pos = (g_frame_ms_pos + 1) % OVERLAY_FRAME_HISTORY;
+        if (g_frame_ms_count < OVERLAY_FRAME_HISTORY)
+            g_frame_ms_count++;
+    }
+    g_frame_ms_last_ns = now_ns;
+}
+
+static double frame_time_p99_ms(void)
+{
+    double sorted[OVERLAY_FRAME_HISTORY];
+    unsigned int n = g_frame_ms_count;
+
+    if (!n)
+        return 0.0;
+    memcpy(sorted, g_frame_ms_history, (size_t)n * sizeof(sorted[0]));
+    for (unsigned int i = 1; i < n; i++) {
+        double value = sorted[i];
+        unsigned int j = i;
+        while (j > 0 && sorted[j - 1] > value) {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = value;
+    }
+    unsigned int index = (unsigned int)(((unsigned long long)n * 99ull + 99ull) / 100ull);
+    if (!index)
+        index = 1;
+    return sorted[index - 1];
+}
+
 static uint32_t memory_clock_mhz(void)
 {
     DIR *dir = opendir("/sys/class/devfreq");
@@ -491,8 +732,12 @@ static void display_log_fps(void)
         last_ns = now;
         if (overlay_enabled)
             last_cpu_us = process_cpu_us();
+        g_frame_ms_last_ns = now;
         return;
     }
+
+    if (overlay_enabled)
+        frame_time_history_push(now);
 
     frames++;
     if (now - last_ns >= 1000000000ull) {
@@ -540,7 +785,12 @@ static void display_log_fps(void)
             g_pending_overlay.available_mb = available_memory_mb();
             g_pending_overlay.cpu_mhz = (uint32_t)(read_uint_file(
                 "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") / 1000ull);
+            g_pending_overlay.gpu_pct = gpu_utilization_pct();
+            g_pending_overlay.gpu_mhz = gpu_clock_mhz();
+            g_pending_overlay.memory_pct = memory_used_pct();
             g_pending_overlay.memory_mhz = memory_clock_mhz();
+            g_pending_overlay.temp_c = system_temp_c();
+            g_pending_overlay.p99_ms = frame_time_p99_ms();
             g_pending_overlay.skipped = skipped;
             g_pending_overlay.idle = idle;
             SceGxm_get_stats(&g_sample_gxm_base);

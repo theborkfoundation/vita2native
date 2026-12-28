@@ -11,6 +11,11 @@ typedef struct {
     uint32_t available_mb;
     uint32_t cpu_mhz;
     uint32_t memory_mhz;
+    int gpu_pct; /* -1 when the GPU load is unavailable */
+    uint32_t gpu_mhz;
+    uint32_t memory_pct; /* system RAM used, percent */
+    int temp_c; /* -1 when no thermal sensor is readable */
+    double p99_ms; /* 99th percentile frame interval */
     int width;
     int height;
     bool direct_present;

@@ -1,9 +1,10 @@
 /*
- * Stats debug overlay.
+ * Stats overlay.
  *
- * A 1 Hz sampled runtime summary and frame timing breakdown, rendered into a
- * separate banner for the presenter. Headless framebuffer captures retain a
- * compact pane because they have no display border.
+ * A compact monochrome key/value readout in the launcher's 640x117 bottom
+ * overlay area (and a 232x105 pane for headless framebuffer captures). Keys
+ * are tinted grey by group, values are near-white; both use the same 10 px
+ * JetBrains Mono Nerd Font.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,130 +14,63 @@
 
 #include "modules/fps_overlay.h"
 #include "overlay.h"
-#include "settings.h"
 #include "v2n_stats_font.h"
+#include "v2n_stats_medium_font.h"
 
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 
-#define PANEL_WIDTH 232
-#define PANEL_HEIGHT 105
-#define PANEL_MARGIN 8
-#define PANEL_PAD_X 8
-#define BAR_WIDTH (PANEL_WIDTH - 2 * PANEL_PAD_X)
-#define BAR_HEIGHT 7
-#define CHAR_W 5
-#define CHAR_H 7
-#define CHAR_ADV 6
-#define BANNER_WIDTH 640
+#define BANNER_WIDTH  640
 #define BANNER_HEIGHT 117
+#define PANEL_WIDTH   232
+#define PANEL_HEIGHT  105
+#define PANEL_MARGIN  8
+#define STATS_FONT_PX 10.0f
+#define STATS_LINE_H  10
+#define STATS_ROW_GAP 4
+#define STATS_COL_PAD 16
+#define STATS_KV_GAP  6
+
+typedef struct {
+    uint8_t r, g, b;
+} StatsColor;
+
+static const StatsColor COLOR_BG = { 5, 5, 5 };
+static const StatsColor COLOR_DIV = { 38, 38, 38 };
+static const StatsColor COLOR_VALUE = { 250, 250, 250 };
+static const StatsColor COLOR_HW = { 157, 177, 198 };
+static const StatsColor COLOR_CORE = { 200, 200, 194 };
+static const StatsColor COLOR_SPLIT = { 196, 179, 164 };
+static const StatsColor COLOR_DISP = { 181, 174, 199 };
+static const StatsColor COLOR_OTHER = { 163, 191, 180 };
+
+typedef struct {
+    const StatsColor *key;
+    const char *label;
+    char value[40];
+} StatsPair;
 
 static StatsOverlaySample g_sample;
 static bool g_has_sample;
 static bool g_image_dirty = true;
 
-/*
- * Compact 5x7 monospace ASCII font (columns, LSB = top row).
- * Covers printable ASCII 0x20 (' ') through 0x7E ('~').
- */
-static const uint8_t g_font5x7[95][5] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00}, /* ' ' */
-    {0x00, 0x00, 0x5F, 0x00, 0x00}, /* '!' */
-    {0x00, 0x07, 0x00, 0x07, 0x00}, /* '"' */
-    {0x14, 0x7F, 0x14, 0x7F, 0x14}, /* '#' */
-    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, /* '$' */
-    {0x23, 0x13, 0x08, 0x64, 0x62}, /* '%' */
-    {0x36, 0x49, 0x55, 0x22, 0x50}, /* '&' */
-    {0x00, 0x05, 0x03, 0x00, 0x00}, /* ''' */
-    {0x00, 0x1C, 0x22, 0x41, 0x00}, /* '(' */
-    {0x00, 0x41, 0x22, 0x1C, 0x00}, /* ')' */
-    {0x14, 0x08, 0x3E, 0x08, 0x14}, /* '*' */
-    {0x08, 0x08, 0x3E, 0x08, 0x08}, /* '+' */
-    {0x00, 0x50, 0x30, 0x00, 0x00}, /* ',' */
-    {0x08, 0x08, 0x08, 0x08, 0x08}, /* '-' */
-    {0x00, 0x60, 0x60, 0x00, 0x00}, /* '.' */
-    {0x20, 0x10, 0x08, 0x04, 0x02}, /* '/' */
-    {0x3E, 0x51, 0x49, 0x45, 0x3E}, /* '0' */
-    {0x00, 0x42, 0x7F, 0x40, 0x00}, /* '1' */
-    {0x42, 0x61, 0x51, 0x49, 0x46}, /* '2' */
-    {0x21, 0x41, 0x45, 0x4B, 0x31}, /* '3' */
-    {0x18, 0x14, 0x12, 0x7F, 0x10}, /* '4' */
-    {0x27, 0x45, 0x45, 0x45, 0x39}, /* '5' */
-    {0x3C, 0x4A, 0x49, 0x49, 0x30}, /* '6' */
-    {0x01, 0x71, 0x09, 0x05, 0x03}, /* '7' */
-    {0x36, 0x49, 0x49, 0x49, 0x36}, /* '8' */
-    {0x06, 0x49, 0x49, 0x29, 0x1E}, /* '9' */
-    {0x00, 0x36, 0x36, 0x00, 0x00}, /* ':' */
-    {0x00, 0x56, 0x36, 0x00, 0x00}, /* ';' */
-    {0x08, 0x14, 0x22, 0x41, 0x00}, /* '<' */
-    {0x14, 0x14, 0x14, 0x14, 0x14}, /* '=' */
-    {0x00, 0x41, 0x22, 0x14, 0x08}, /* '>' */
-    {0x02, 0x01, 0x51, 0x09, 0x06}, /* '?' */
-    {0x32, 0x49, 0x79, 0x41, 0x3E}, /* '@' */
-    {0x7E, 0x11, 0x11, 0x11, 0x7E}, /* 'A' */
-    {0x7F, 0x49, 0x49, 0x49, 0x36}, /* 'B' */
-    {0x3E, 0x41, 0x41, 0x41, 0x22}, /* 'C' */
-    {0x7F, 0x41, 0x41, 0x22, 0x1C}, /* 'D' */
-    {0x7F, 0x49, 0x49, 0x49, 0x41}, /* 'E' */
-    {0x7F, 0x09, 0x09, 0x09, 0x01}, /* 'F' */
-    {0x3E, 0x41, 0x49, 0x49, 0x7A}, /* 'G' */
-    {0x7F, 0x08, 0x08, 0x08, 0x7F}, /* 'H' */
-    {0x00, 0x41, 0x7F, 0x41, 0x00}, /* 'I' */
-    {0x20, 0x40, 0x41, 0x3F, 0x01}, /* 'J' */
-    {0x7F, 0x08, 0x14, 0x22, 0x41}, /* 'K' */
-    {0x7F, 0x40, 0x40, 0x40, 0x40}, /* 'L' */
-    {0x7F, 0x02, 0x0C, 0x02, 0x7F}, /* 'M' */
-    {0x7F, 0x04, 0x08, 0x10, 0x7F}, /* 'N' */
-    {0x3E, 0x41, 0x41, 0x41, 0x3E}, /* 'O' */
-    {0x7F, 0x09, 0x09, 0x09, 0x06}, /* 'P' */
-    {0x3E, 0x41, 0x51, 0x21, 0x5E}, /* 'Q' */
-    {0x7F, 0x09, 0x19, 0x29, 0x46}, /* 'R' */
-    {0x46, 0x49, 0x49, 0x49, 0x31}, /* 'S' */
-    {0x01, 0x01, 0x7F, 0x01, 0x01}, /* 'T' */
-    {0x3F, 0x40, 0x40, 0x40, 0x3F}, /* 'U' */
-    {0x1F, 0x20, 0x40, 0x20, 0x1F}, /* 'V' */
-    {0x3F, 0x40, 0x38, 0x40, 0x3F}, /* 'W' */
-    {0x63, 0x14, 0x08, 0x14, 0x63}, /* 'X' */
-    {0x07, 0x08, 0x70, 0x08, 0x07}, /* 'Y' */
-    {0x61, 0x51, 0x49, 0x45, 0x43}, /* 'Z' */
-    {0x00, 0x7F, 0x41, 0x41, 0x00}, /* '[' */
-    {0x02, 0x04, 0x08, 0x10, 0x20}, /* '\' */
-    {0x00, 0x41, 0x41, 0x7F, 0x00}, /* ']' */
-    {0x04, 0x02, 0x01, 0x02, 0x04}, /* '^' */
-    {0x40, 0x40, 0x40, 0x40, 0x40}, /* '_' */
-    {0x00, 0x01, 0x02, 0x04, 0x00}, /* '`' */
-    {0x20, 0x54, 0x54, 0x54, 0x78}, /* 'a' */
-    {0x7F, 0x48, 0x44, 0x44, 0x38}, /* 'b' */
-    {0x38, 0x44, 0x44, 0x44, 0x20}, /* 'c' */
-    {0x38, 0x44, 0x44, 0x48, 0x7F}, /* 'd' */
-    {0x38, 0x54, 0x54, 0x54, 0x18}, /* 'e' */
-    {0x08, 0x7E, 0x09, 0x01, 0x02}, /* 'f' */
-    {0x0C, 0x52, 0x52, 0x52, 0x3E}, /* 'g' */
-    {0x7F, 0x08, 0x04, 0x04, 0x78}, /* 'h' */
-    {0x00, 0x44, 0x7D, 0x40, 0x00}, /* 'i' */
-    {0x20, 0x40, 0x44, 0x3D, 0x00}, /* 'j' */
-    {0x7F, 0x10, 0x28, 0x44, 0x00}, /* 'k' */
-    {0x00, 0x41, 0x7F, 0x40, 0x00}, /* 'l' */
-    {0x7C, 0x04, 0x18, 0x04, 0x78}, /* 'm' */
-    {0x7C, 0x08, 0x04, 0x04, 0x78}, /* 'n' */
-    {0x38, 0x44, 0x44, 0x44, 0x38}, /* 'o' */
-    {0x7C, 0x14, 0x14, 0x14, 0x08}, /* 'p' */
-    {0x08, 0x14, 0x14, 0x18, 0x7C}, /* 'q' */
-    {0x7C, 0x08, 0x04, 0x04, 0x08}, /* 'r' */
-    {0x48, 0x54, 0x54, 0x54, 0x20}, /* 's' */
-    {0x04, 0x3F, 0x44, 0x40, 0x20}, /* 't' */
-    {0x3C, 0x40, 0x40, 0x20, 0x7C}, /* 'u' */
-    {0x1C, 0x20, 0x40, 0x20, 0x1C}, /* 'v' */
-    {0x3C, 0x40, 0x30, 0x40, 0x3C}, /* 'w' */
-    {0x44, 0x28, 0x10, 0x28, 0x44}, /* 'x' */
-    {0x0C, 0x50, 0x50, 0x50, 0x3C}, /* 'y' */
-    {0x44, 0x64, 0x54, 0x4C, 0x44}, /* 'z' */
-    {0x00, 0x08, 0x36, 0x41, 0x00}, /* '{' */
-    {0x00, 0x00, 0x7F, 0x00, 0x00}, /* '|' */
-    {0x00, 0x41, 0x36, 0x08, 0x00}, /* '}' */
-    {0x10, 0x08, 0x08, 0x10, 0x08}, /* '~' */
-};
+static stbtt_fontinfo g_font_regular;
+static stbtt_fontinfo g_font_medium;
+static float g_font_scale;
+static float g_font_ascent;
+static bool g_fonts_ready;
+static bool g_fonts_failed;
+
+typedef struct {
+    int medium;
+    int codepoint;
+    int w, h, xoff, yoff, adv;
+    unsigned char *bitmap;
+} StatsGlyph;
+
+static StatsGlyph g_glyphs[512];
+static unsigned int g_glyph_count;
 
 bool fps_overlay_enabled(void)
 {
@@ -153,20 +87,28 @@ void fps_overlay_update(const StatsOverlaySample *sample)
     g_image_dirty = true;
 }
 
-static uint32_t rgb_pixel(uint8_t r, uint8_t g, uint8_t b)
+static uint32_t rgb_pixel(StatsColor c)
 {
     /* A8B8G8R8 little-endian word: R in the low byte. */
-    return 0xFF000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | r;
+    return 0xFF000000u | ((uint32_t)c.b << 16) | ((uint32_t)c.g << 8) | c.r;
+}
+
+static void put_pixel(uint32_t *pixels, int width, int height, int pitch, int x, int y,
+                      StatsColor c)
+{
+    if (x < 0 || y < 0 || x >= width || y >= height)
+        return;
+    pixels[(size_t)y * (size_t)pitch + x] = rgb_pixel(c);
 }
 
 static void blend_pixel(uint32_t *pixels, int width, int height, int pitch, int x, int y,
-                        uint8_t r, uint8_t g, uint8_t b, int alpha)
+                        StatsColor c, int alpha)
 {
     uint32_t *dst;
     uint32_t old;
     int dr, dg, db;
 
-    if (x < 0 || y < 0 || x >= width || y >= height)
+    if (alpha <= 0 || x < 0 || y < 0 || x >= width || y >= height)
         return;
 
     dst = &pixels[(size_t)y * (size_t)pitch + x];
@@ -175,190 +117,161 @@ static void blend_pixel(uint32_t *pixels, int width, int height, int pitch, int 
     dg = (int)((old >> 8) & 0xFF);
     db = (int)((old >> 16) & 0xFF);
 
-    dr = (dr * (255 - alpha) + r * alpha) / 255;
-    dg = (dg * (255 - alpha) + g * alpha) / 255;
-    db = (db * (255 - alpha) + b * alpha) / 255;
+    dr = (dr * (255 - alpha) + c.r * alpha) / 255;
+    dg = (dg * (255 - alpha) + c.g * alpha) / 255;
+    db = (db * (255 - alpha) + c.b * alpha) / 255;
 
     *dst = 0xFF000000u | ((uint32_t)db << 16) | ((uint32_t)dg << 8) | (uint32_t)dr;
 }
 
-static void fill_rect(uint32_t *pixels, int width, int height, int pitch, int x, int y, int w,
-                      int h, uint8_t r, uint8_t g, uint8_t b, int alpha)
+static void fill_rect_solid(uint32_t *pixels, int width, int height, int pitch, int x, int y,
+                            int w, int h, StatsColor c)
 {
-    for (int row = 0; row < h; row++) {
+    for (int row = 0; row < h; row++)
         for (int col = 0; col < w; col++)
-            blend_pixel(pixels, width, height, pitch, x + col, y + row, r, g, b, alpha);
-    }
+            put_pixel(pixels, width, height, pitch, x + col, y + row, c);
 }
 
-static void fill_solid(uint32_t *pixels, int width, int height, int pitch, int x, int y, int w,
-                       int h, uint32_t color)
+static void fill_rect_alpha(uint32_t *pixels, int width, int height, int pitch, int x, int y,
+                            int w, int h, StatsColor c, int alpha)
 {
-    for (int row = 0; row < h; row++) {
-        int py = y + row;
-
-        if (py < 0 || py >= height)
-            continue;
-        for (int col = 0; col < w; col++) {
-            int px = x + col;
-
-            if (px >= 0 && px < width)
-                pixels[(size_t)py * (size_t)pitch + px] = color;
-        }
-    }
+    for (int row = 0; row < h; row++)
+        for (int col = 0; col < w; col++)
+            blend_pixel(pixels, width, height, pitch, x + col, y + row, c, alpha);
 }
 
-static void draw_char(uint32_t *pixels, int width, int height, int pitch, int x, int y, char c,
-                      uint32_t color)
+static bool fonts_init(void)
 {
-    int glyph = (unsigned char)c;
+    if (g_fonts_ready)
+        return true;
+    if (g_fonts_failed)
+        return false;
 
-    if (glyph < 32 || glyph > 126)
-        glyph = '?';
-    glyph -= 32;
-
-    for (int col = 0; col < CHAR_W; col++) {
-        uint8_t bits = g_font5x7[glyph][col];
-
-        for (int row = 0; row < CHAR_H; row++) {
-            if (bits & (1u << row)) {
-                int px = x + col;
-                int py = y + row;
-
-                if (px >= 0 && py >= 0 && px < width && py < height)
-                    pixels[(size_t)py * (size_t)pitch + px] = color;
-            }
-        }
+    if (!stbtt_InitFont(&g_font_regular, v2n_stats_font,
+                        stbtt_GetFontOffsetForIndex(v2n_stats_font, 0)) ||
+        !stbtt_InitFont(&g_font_medium, v2n_stats_medium_font,
+                        stbtt_GetFontOffsetForIndex(v2n_stats_medium_font, 0))) {
+        g_fonts_failed = true;
+        return false;
     }
-}
 
-static void draw_text(uint32_t *pixels, int width, int height, int pitch, int x, int y,
-                      const char *text, uint32_t color)
-{
-    int cursor = x;
-
-    for (const char *p = text; *p; p++) {
-        draw_char(pixels, width, height, pitch, cursor, y, *p, color);
-        cursor += CHAR_ADV;
-    }
-}
-
-static void format_count(char *buf, size_t size, unsigned int count);
-
-static void banner_text(uint32_t *pixels, int x, int y, const char *text, uint32_t color)
-{
-    enum { ATLAS_WIDTH = 512, ATLAS_HEIGHT = 128 };
-    static unsigned char atlas[ATLAS_WIDTH * ATLAS_HEIGHT];
-    static stbtt_bakedchar glyphs[95];
-    static bool initialized;
-    static bool ready;
-    float pen_x = (float)x, baseline = (float)y + 14.0f;
-
-    if (!initialized) {
-        ready = stbtt_BakeFontBitmap(v2n_stats_font, 0, 16.0f, atlas, ATLAS_WIDTH,
-                                     ATLAS_HEIGHT, 32, 95, glyphs) > 0;
-        initialized = true;
-    }
-    if (!ready)
-        return;
-
-    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
-        int glyph = *p >= 32 && *p <= 126 ? *p - 32 : '?' - 32;
-        stbtt_aligned_quad q;
-        stbtt_GetBakedQuad(glyphs, ATLAS_WIDTH, ATLAS_HEIGHT, glyph, &pen_x, &baseline, &q, 1);
-        int left = (int)q.x0, top = (int)q.y0;
-        int atlas_x = glyphs[glyph].x0, atlas_y = glyphs[glyph].y0;
-        int w = glyphs[glyph].x1 - atlas_x, h = glyphs[glyph].y1 - atlas_y;
-        for (int row = 0; row < h; row++) {
-            for (int col = 0; col < w; col++) {
-                unsigned char alpha = atlas[(atlas_y + row) * ATLAS_WIDTH + atlas_x + col];
-                if (alpha)
-                    blend_pixel(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, left + col,
-                                top + row, color & 255, (color >> 8) & 255,
-                                (color >> 16) & 255, alpha);
-            }
-        }
-    }
-}
-
-static void render_banner(uint32_t *pixels)
-{
-    const uint32_t text = rgb_pixel(225, 232, 240);
-    const uint32_t muted = rgb_pixel(155, 164, 174);
-    const uint32_t colors[] = { rgb_pixel(88, 166, 255), rgb_pixel(240, 136, 62),
-                                rgb_pixel(188, 140, 255), rgb_pixel(63, 185, 80),
-                                rgb_pixel(139, 148, 158) };
-    char line[64], cpu[16], mem[16], vertices[16];
-
-    fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 0, 0,
-               BANNER_WIDTH, BANNER_HEIGHT, rgb_pixel(14, 17, 23));
-    fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 0, 0,
-               BANNER_WIDTH, 2, rgb_pixel(48, 54, 61));
-    if (!g_has_sample) {
-        banner_text(pixels, 12, 12, "STATS: SAMPLING...", colors[0]);
-        return;
-    }
-    if (g_sample.cpu_mhz)
-        snprintf(cpu, sizeof(cpu), "%uMHz", g_sample.cpu_mhz);
-    else
-        snprintf(cpu, sizeof(cpu), "--");
-    if (g_sample.memory_mhz)
-        snprintf(mem, sizeof(mem), "%uMHz", g_sample.memory_mhz);
-    else
-        snprintf(mem, sizeof(mem), "--");
-    format_count(vertices, sizeof(vertices), g_sample.vertices);
-    snprintf(line, sizeof(line), "FPS %.1f  CPU %.0f%%", g_sample.fps, g_sample.cpu_pct);
-    banner_text(pixels, 12, 8, line, colors[0]);
-    snprintf(line, sizeof(line), "CPU %s MEM %s", cpu, mem);
-    banner_text(pixels, 12, 29, line, text);
-    if (g_sample.available_mb)
-        snprintf(line, sizeof(line), "AVAIL %uM RSS %uM", g_sample.available_mb, g_sample.rss_mb);
-    else
-        snprintf(line, sizeof(line), "AVAIL -- RSS %uM", g_sample.rss_mb);
-    banner_text(pixels, 12, 50, line, text);
-    snprintf(line, sizeof(line), "SCN %u DRAW %u/%u", g_sample.scenes,
-             g_sample.gl_draws, g_sample.vita_draws);
-    banner_text(pixels, 12, 71, line, muted);
-    snprintf(line, sizeof(line), "TEX %u/%uM %u/%u %.0f%%", g_sample.tex_used_mb,
-             g_sample.tex_budget_mb, g_sample.tex_slots_used, g_sample.tex_slots_total,
-             g_sample.tex_hit_pct);
-    banner_text(pixels, 12, 92, line, muted);
-
-    snprintf(line, sizeof(line), "FRAME %.1fMS", g_sample.total_ms);
-    banner_text(pixels, 332, 8, line, text);
+    g_font_scale = stbtt_ScaleForPixelHeight(&g_font_regular, STATS_FONT_PX);
     {
-        const double parts[] = { g_sample.guest_ms, g_sample.draw_ms, g_sample.end_ms,
-                                 g_sample.present_ms, g_sample.vblank_ms };
-        double scale = g_sample.total_ms > 16.666667 ? g_sample.total_ms : 16.666667;
-        double sum = 0.0;
-        int previous = 332;
-        fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 332, 28, 296, 7,
-                   rgb_pixel(40, 45, 52));
-        for (int i = 0; i < 5; i++) {
-            sum += parts[i];
-            int next = 332 + (int)(sum / scale * 296.0 + 0.5);
-            if (next > 628) next = 628;
-            if (next > previous)
-                fill_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH,
-                           previous, 28, next - previous, 7, colors[i]);
-            previous = next > previous ? next : previous;
+        int ascent = 0, descent = 0, line_gap = 0;
+        stbtt_GetFontVMetrics(&g_font_regular, &ascent, &descent, &line_gap);
+        g_font_ascent = (float)ascent * g_font_scale;
+    }
+    g_fonts_ready = true;
+    return true;
+}
+
+static int utf8_next(const unsigned char **text)
+{
+    const unsigned char *p = *text;
+    int cp;
+
+    if (*p < 0x80) {
+        cp = *p++;
+    } else if ((*p & 0xe0) == 0xc0) {
+        cp = ((*p & 0x1f) << 6) | (p[1] & 0x3f);
+        p += 2;
+    } else if ((*p & 0xf0) == 0xe0) {
+        cp = ((*p & 0x0f) << 12) | ((p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+        p += 3;
+    } else if ((*p & 0xf8) == 0xf0) {
+        cp = ((*p & 0x07) << 18) | ((p[1] & 0x3f) << 12) | ((p[2] & 0x3f) << 6) |
+             (p[3] & 0x3f);
+        p += 4;
+    } else {
+        cp = '?';
+        p++;
+    }
+    *text = p;
+    return cp;
+}
+
+static StatsGlyph *glyph_get(int medium, int codepoint)
+{
+    stbtt_fontinfo *font = medium ? &g_font_medium : &g_font_regular;
+
+    for (unsigned int i = 0; i < g_glyph_count; i++) {
+        if (g_glyphs[i].medium == medium && g_glyphs[i].codepoint == codepoint)
+            return &g_glyphs[i];
+    }
+    if (g_glyph_count >= sizeof(g_glyphs) / sizeof(g_glyphs[0]))
+        return NULL;
+
+    StatsGlyph *glyph = &g_glyphs[g_glyph_count++];
+    memset(glyph, 0, sizeof(*glyph));
+    glyph->medium = medium;
+    glyph->codepoint = codepoint;
+
+    int advance = 0, lsb = 0;
+    stbtt_GetCodepointHMetrics(font, codepoint, &advance, &lsb);
+    glyph->adv = (int)((float)advance * g_font_scale + 0.5f);
+    if (codepoint != ' ') {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        stbtt_GetCodepointBitmapBox(font, codepoint, g_font_scale, g_font_scale, &x0, &y0, &x1,
+                                    &y1);
+        glyph->w = x1 - x0;
+        glyph->h = y1 - y0;
+        glyph->xoff = x0;
+        glyph->yoff = y0;
+        if (glyph->w > 0 && glyph->h > 0) {
+            glyph->bitmap = malloc((size_t)glyph->w * (size_t)glyph->h);
+            if (glyph->bitmap)
+                stbtt_MakeCodepointBitmap(font, glyph->bitmap, glyph->w, glyph->h, glyph->w,
+                                          g_font_scale, g_font_scale, codepoint);
         }
     }
-    snprintf(line, sizeof(line), "GUEST %.1f", g_sample.guest_ms);
-    banner_text(pixels, 332, 41, line, colors[0]);
-    snprintf(line, sizeof(line), "DRAW %.1f", g_sample.draw_ms);
-    banner_text(pixels, 476, 41, line, colors[1]);
-    snprintf(line, sizeof(line), "END %.1f", g_sample.end_ms);
-    banner_text(pixels, 332, 62, line, colors[2]);
-    snprintf(line, sizeof(line), "PRES %.1f", g_sample.present_ms);
-    banner_text(pixels, 476, 62, line, colors[3]);
-    snprintf(line, sizeof(line), "VBLK %.1f", g_sample.vblank_ms);
-    banner_text(pixels, 332, 80, line, colors[4]);
-    snprintf(line, sizeof(line), "VTX %s", vertices);
-    banner_text(pixels, 476, 80, line, text);
-    snprintf(line, sizeof(line), "%dx%d %s S%u I%u", g_sample.width, g_sample.height,
-             g_sample.direct_present ? "GL" : "FB", g_sample.skipped, g_sample.idle);
-    banner_text(pixels, 332, 98, line, muted);
+    return glyph;
+}
+
+static int text_width(const char *text, int medium)
+{
+    int width = 0;
+    const unsigned char *p = (const unsigned char *)text;
+
+    while (*p) {
+        StatsGlyph *glyph = glyph_get(medium, utf8_next(&p));
+        if (!glyph)
+            break;
+        width += glyph->adv;
+    }
+    return width;
+}
+
+static void draw_text(uint32_t *pixels, int width, int height, int pitch, int x, int y_top,
+                      const char *text, StatsColor color, int medium)
+{
+    int baseline = y_top + (int)(g_font_ascent + 0.5f);
+    int pen = x;
+    const unsigned char *p = (const unsigned char *)text;
+
+    while (*p) {
+        StatsGlyph *glyph = glyph_get(medium, utf8_next(&p));
+        if (!glyph)
+            break;
+        if (glyph->bitmap) {
+            for (int gy = 0; gy < glyph->h; gy++) {
+                for (int gx = 0; gx < glyph->w; gx++) {
+                    unsigned char alpha = glyph->bitmap[(size_t)gy * (size_t)glyph->w + gx];
+                    if (alpha)
+                        blend_pixel(pixels, width, height, pitch, pen + glyph->xoff + gx,
+                                    baseline + glyph->yoff + gy, color, alpha);
+                }
+            }
+        }
+        pen += glyph->adv;
+    }
+}
+
+static void draw_pair(uint32_t *pixels, int width, int height, int pitch, int x, int y_top,
+                      const StatsPair *pair)
+{
+    draw_text(pixels, width, height, pitch, x, y_top, pair->label, *pair->key, 0);
+    draw_text(pixels, width, height, pitch, x + text_width(pair->label, 0) + STATS_KV_GAP, y_top,
+              pair->value, COLOR_VALUE, 1);
 }
 
 static void format_count(char *buf, size_t size, unsigned int count)
@@ -373,32 +286,218 @@ static void format_count(char *buf, size_t size, unsigned int count)
         snprintf(buf, size, "%u", count);
 }
 
-static void draw_timing_entry(uint32_t *pixels, int width, int height, int pitch, int x, int y,
-                              uint32_t swatch, const char *label, double ms, uint32_t text_color)
+static void format_hardware_values(char *cpu, size_t cpu_size, char *gpu, size_t gpu_size,
+                                   char *mem, size_t mem_size, char *temp, size_t temp_size)
 {
-    char line[24];
+    char pct[16], mhz[24];
 
-    fill_solid(pixels, width, height, pitch, x, y + 1, 5, 5, swatch);
-    snprintf(line, sizeof(line), "%-5s %4.1fms", label, ms);
-    draw_text(pixels, width, height, pitch, x + 7, y, line, text_color);
+    if (!g_has_sample) {
+        snprintf(cpu, cpu_size, "--");
+        snprintf(gpu, gpu_size, "--");
+        snprintf(mem, mem_size, "--");
+        snprintf(temp, temp_size, "--");
+        return;
+    }
+
+    snprintf(pct, sizeof(pct), "%.0f%%", g_sample.cpu_pct);
+    if (g_sample.cpu_mhz)
+        snprintf(mhz, sizeof(mhz), "%uMHz", g_sample.cpu_mhz);
+    else
+        snprintf(mhz, sizeof(mhz), "--");
+    snprintf(cpu, cpu_size, "%s %s", pct, mhz);
+
+    if (g_sample.gpu_pct >= 0)
+        snprintf(pct, sizeof(pct), "%d%%", g_sample.gpu_pct);
+    else
+        snprintf(pct, sizeof(pct), "--%%");
+    if (g_sample.gpu_mhz)
+        snprintf(mhz, sizeof(mhz), "%uMHz", g_sample.gpu_mhz);
+    else
+        snprintf(mhz, sizeof(mhz), "--");
+    snprintf(gpu, gpu_size, "%s %s", pct, mhz);
+
+    if (g_sample.memory_mhz)
+        snprintf(mhz, sizeof(mhz), "%.1fGHz", (double)g_sample.memory_mhz / 1000.0);
+    else
+        snprintf(mhz, sizeof(mhz), "--");
+    if (g_sample.memory_pct <= 100u)
+        snprintf(pct, sizeof(pct), "%u%%", g_sample.memory_pct);
+    else
+        snprintf(pct, sizeof(pct), "--%%");
+    snprintf(mem, mem_size, "%s %s", pct, mhz);
+
+    if (g_sample.temp_c >= 0)
+        snprintf(temp, temp_size, "%d\xC2\xB0" "C", g_sample.temp_c);
+    else
+        snprintf(temp, temp_size, "--\xC2\xB0" "C");
+}
+
+static void render_banner(uint32_t *pixels)
+{
+    StatsPair col1[7], col2[7], col3[8];
+    char cpu[40], gpu[40], mem[40], temp[40], vertices[24];
+
+    format_hardware_values(cpu, sizeof(cpu), gpu, sizeof(gpu), mem, sizeof(mem), temp,
+                           sizeof(temp));
+
+    col1[0] = (StatsPair){ &COLOR_HW, "CPU", "" };
+    snprintf(col1[0].value, sizeof(col1[0].value), "%s", cpu);
+    col1[1] = (StatsPair){ &COLOR_HW, "GPU", "" };
+    snprintf(col1[1].value, sizeof(col1[1].value), "%s", gpu);
+    col1[2] = (StatsPair){ &COLOR_HW, "MEM", "" };
+    snprintf(col1[2].value, sizeof(col1[2].value), "%s", mem);
+    col1[3] = (StatsPair){ &COLOR_HW, "TEMP", "" };
+    snprintf(col1[3].value, sizeof(col1[3].value), "%s", temp);
+
+    col1[4] = (StatsPair){ &COLOR_CORE, "FPS", "" };
+    col1[5] = (StatsPair){ &COLOR_CORE, "FRAME", "" };
+    col1[6] = (StatsPair){ &COLOR_CORE, "P99", "" };
+    if (g_has_sample) {
+        snprintf(col1[4].value, sizeof(col1[4].value), "%.1f", g_sample.fps);
+        snprintf(col1[5].value, sizeof(col1[5].value), "%.1fms", g_sample.total_ms);
+        snprintf(col1[6].value, sizeof(col1[6].value), "%.1fms", g_sample.p99_ms);
+    } else {
+        snprintf(col1[4].value, sizeof(col1[4].value), "--");
+        snprintf(col1[5].value, sizeof(col1[5].value), "--");
+        snprintf(col1[6].value, sizeof(col1[6].value), "--");
+    }
+
+    col2[0] = (StatsPair){ &COLOR_SPLIT, "GUEST", "" };
+    col2[1] = (StatsPair){ &COLOR_SPLIT, "DRAW", "" };
+    col2[2] = (StatsPair){ &COLOR_SPLIT, "END", "" };
+    col2[3] = (StatsPair){ &COLOR_SPLIT, "PRESENT", "" };
+    col2[4] = (StatsPair){ &COLOR_SPLIT, "VBLANK", "" };
+    col2[5] = (StatsPair){ &COLOR_DISP, "RES", "" };
+    col2[6] = (StatsPair){ &COLOR_DISP, "PATH", "" };
+    if (g_has_sample) {
+        snprintf(col2[0].value, sizeof(col2[0].value), "%.1fms", g_sample.guest_ms);
+        snprintf(col2[1].value, sizeof(col2[1].value), "%.1fms", g_sample.draw_ms);
+        snprintf(col2[2].value, sizeof(col2[2].value), "%.1fms", g_sample.end_ms);
+        snprintf(col2[3].value, sizeof(col2[3].value), "%.1fms", g_sample.present_ms);
+        snprintf(col2[4].value, sizeof(col2[4].value), "%.1fms", g_sample.vblank_ms);
+        snprintf(col2[5].value, sizeof(col2[5].value), "%dx%d", g_sample.width, g_sample.height);
+        snprintf(col2[6].value, sizeof(col2[6].value), "%s",
+                 g_sample.direct_present ? "GL" : "FB");
+    } else {
+        for (int i = 0; i < 7; i++)
+            snprintf(col2[i].value, sizeof(col2[i].value), "--");
+    }
+
+    col3[0] = (StatsPair){ &COLOR_OTHER, "SCENES", "" };
+    col3[1] = (StatsPair){ &COLOR_OTHER, "GL DRAW", "" };
+    col3[2] = (StatsPair){ &COLOR_OTHER, "VITA DRAW", "" };
+    col3[3] = (StatsPair){ &COLOR_OTHER, "VTX", "" };
+    col3[4] = (StatsPair){ &COLOR_OTHER, "TEX", "" };
+    col3[5] = (StatsPair){ &COLOR_OTHER, "SLOTS", "" };
+    col3[6] = (StatsPair){ &COLOR_OTHER, "HIT", "" };
+    col3[7] = (StatsPair){ &COLOR_OTHER, "SKIP/IDLE", "" };
+    if (g_has_sample) {
+        snprintf(col3[0].value, sizeof(col3[0].value), "%u", g_sample.scenes);
+        snprintf(col3[1].value, sizeof(col3[1].value), "%u", g_sample.gl_draws);
+        snprintf(col3[2].value, sizeof(col3[2].value), "%u", g_sample.vita_draws);
+        format_count(vertices, sizeof(vertices), g_sample.vertices);
+        snprintf(col3[3].value, sizeof(col3[3].value), "%s", vertices);
+        snprintf(col3[4].value, sizeof(col3[4].value), "%u/%uMB", g_sample.tex_used_mb,
+                 g_sample.tex_budget_mb);
+        snprintf(col3[5].value, sizeof(col3[5].value), "%u/%u", g_sample.tex_slots_used,
+                 g_sample.tex_slots_total);
+        snprintf(col3[6].value, sizeof(col3[6].value), "%.0f%%", g_sample.tex_hit_pct);
+        snprintf(col3[7].value, sizeof(col3[7].value), "%u/%u", g_sample.skipped, g_sample.idle);
+    } else {
+        for (int i = 0; i < 8; i++)
+            snprintf(col3[i].value, sizeof(col3[i].value), "--");
+    }
+
+    fill_rect_solid(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 0, 0, BANNER_WIDTH,
+                    BANNER_HEIGHT, COLOR_BG);
+    for (int y = 0; y < BANNER_HEIGHT; y++) {
+        put_pixel(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 213, y, COLOR_DIV);
+        put_pixel(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, 426, y, COLOR_DIV);
+    }
+
+    {
+        const StatsPair *cols[3] = { col1, col2, col3 };
+        const int counts[3] = { 7, 7, 8 };
+        const int xs[3] = { STATS_COL_PAD, 213 + STATS_COL_PAD, 426 + STATS_COL_PAD };
+
+        for (int col = 0; col < 3; col++) {
+            int total = counts[col] * STATS_LINE_H + (counts[col] - 1) * STATS_ROW_GAP;
+            int top = (BANNER_HEIGHT - total) / 2;
+
+            for (int row = 0; row < counts[col]; row++)
+                draw_pair(pixels, BANNER_WIDTH, BANNER_HEIGHT, BANNER_WIDTH, xs[col],
+                          top + row * (STATS_LINE_H + STATS_ROW_GAP), &cols[col][row]);
+        }
+    }
+}
+
+static void render_panel(uint32_t *pixels, int width, int height, int pitch, int panel_x,
+                         int panel_y)
+{
+    StatsPair pairs[12];
+    char cpu[40], gpu[40], mem[40], temp[40];
+
+    format_hardware_values(cpu, sizeof(cpu), gpu, sizeof(gpu), mem, sizeof(mem), temp,
+                           sizeof(temp));
+    pairs[0] = (StatsPair){ &COLOR_HW, "CPU", "" };
+    snprintf(pairs[0].value, sizeof(pairs[0].value), "%s", cpu);
+    pairs[1] = (StatsPair){ &COLOR_HW, "GPU", "" };
+    snprintf(pairs[1].value, sizeof(pairs[1].value), "%s", gpu);
+    pairs[2] = (StatsPair){ &COLOR_HW, "MEM", "" };
+    snprintf(pairs[2].value, sizeof(pairs[2].value), "%s", mem);
+    pairs[3] = (StatsPair){ &COLOR_HW, "TEMP", "" };
+    snprintf(pairs[3].value, sizeof(pairs[3].value), "%s", temp);
+    pairs[4] = (StatsPair){ &COLOR_CORE, "FPS", "" };
+    pairs[5] = (StatsPair){ &COLOR_CORE, "FRAME", "" };
+    pairs[6] = (StatsPair){ &COLOR_CORE, "P99", "" };
+    pairs[7] = (StatsPair){ &COLOR_SPLIT, "GUEST", "" };
+    pairs[8] = (StatsPair){ &COLOR_SPLIT, "DRAW", "" };
+    pairs[9] = (StatsPair){ &COLOR_SPLIT, "END", "" };
+    pairs[10] = (StatsPair){ &COLOR_SPLIT, "PRESENT", "" };
+    pairs[11] = (StatsPair){ &COLOR_SPLIT, "VBLANK", "" };
+
+    if (g_has_sample) {
+        snprintf(pairs[4].value, sizeof(pairs[4].value), "%.1f", g_sample.fps);
+        snprintf(pairs[5].value, sizeof(pairs[5].value), "%.1fms", g_sample.total_ms);
+        snprintf(pairs[6].value, sizeof(pairs[6].value), "%.1fms", g_sample.p99_ms);
+        snprintf(pairs[7].value, sizeof(pairs[7].value), "%.1fms", g_sample.guest_ms);
+        snprintf(pairs[8].value, sizeof(pairs[8].value), "%.1fms", g_sample.draw_ms);
+        snprintf(pairs[9].value, sizeof(pairs[9].value), "%.1fms", g_sample.end_ms);
+        snprintf(pairs[10].value, sizeof(pairs[10].value), "%.1fms", g_sample.present_ms);
+        snprintf(pairs[11].value, sizeof(pairs[11].value), "%.1fms", g_sample.vblank_ms);
+    } else {
+        for (int i = 4; i < 12; i++)
+            snprintf(pairs[i].value, sizeof(pairs[i].value), "--");
+    }
+
+    fill_rect_alpha(pixels, width, height, pitch, panel_x, panel_y, PANEL_WIDTH, PANEL_HEIGHT,
+                    COLOR_BG, 238);
+    fill_rect_alpha(pixels, width, height, pitch, panel_x, panel_y, PANEL_WIDTH, 1, COLOR_DIV,
+                    255);
+    fill_rect_alpha(pixels, width, height, pitch, panel_x, panel_y + PANEL_HEIGHT - 1, PANEL_WIDTH,
+                    1, COLOR_DIV, 255);
+    fill_rect_alpha(pixels, width, height, pitch, panel_x, panel_y, 1, PANEL_HEIGHT, COLOR_DIV,
+                    255);
+    fill_rect_alpha(pixels, width, height, pitch, panel_x + PANEL_WIDTH - 1, panel_y, 1,
+                    PANEL_HEIGHT, COLOR_DIV, 255);
+
+    for (int i = 0; i < 12; i++) {
+        int col = i / 6;
+        int row = i % 6;
+        int x = panel_x + 8 + col * 110;
+        int y = panel_y + (PANEL_HEIGHT - (6 * STATS_LINE_H + 5 * STATS_ROW_GAP)) / 2 +
+                row * (STATS_LINE_H + STATS_ROW_GAP);
+        draw_pair(pixels, width, height, pitch, x, y, &pairs[i]);
+    }
 }
 
 void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch)
 {
     int panel_x, panel_y;
-    int x0, y0;
-    char line[48];
-    char vtx_buf[16];
-    const uint32_t c_title = rgb_pixel(88, 166, 255);
-    const uint32_t c_text = rgb_pixel(225, 232, 240);
-    const uint32_t c_muted = rgb_pixel(155, 164, 174);
-    const uint32_t c_guest = rgb_pixel(88, 166, 255);
-    const uint32_t c_draw = rgb_pixel(240, 136, 62);
-    const uint32_t c_end = rgb_pixel(188, 140, 255);
-    const uint32_t c_present = rgb_pixel(63, 185, 80);
-    const uint32_t c_vblank = rgb_pixel(139, 148, 158);
 
     if (!fps_overlay_enabled() || !pixels || width <= 0 || height <= 0 || pitch < width)
+        return;
+    if (!fonts_init())
         return;
 
     panel_x = width - PANEL_WIDTH - PANEL_MARGIN;
@@ -408,109 +507,7 @@ void fps_overlay_render(uint32_t *pixels, int width, int height, int pitch)
     if (panel_y + PANEL_HEIGHT > height)
         panel_y = height > PANEL_HEIGHT ? height - PANEL_HEIGHT : 0;
 
-    fill_rect(pixels, width, height, pitch, panel_x, panel_y, PANEL_WIDTH, PANEL_HEIGHT, 48, 54, 61,
-              210);
-    fill_rect(pixels, width, height, pitch, panel_x + 1, panel_y + 1, PANEL_WIDTH - 2,
-              PANEL_HEIGHT - 2, 14, 17, 23, 210);
-
-    x0 = panel_x + PANEL_PAD_X;
-    y0 = panel_y + 6;
-
-    if (!g_has_sample) {
-        draw_text(pixels, width, height, pitch, x0, y0, "STATS", c_title);
-        draw_text(pixels, width, height, pitch, x0, y0 + 14, "Sampling (1s)...", c_muted);
-        return;
-    }
-
-    /* Line 1: FPS, CPU %, RSS. */
-    snprintf(line, sizeof(line), "FPS %5.1f", g_sample.fps);
-    draw_text(pixels, width, height, pitch, x0, y0, line, c_title);
-    snprintf(line, sizeof(line), "CPU %3.0f%%  RSS %uM", g_sample.cpu_pct, g_sample.rss_mb);
-    draw_text(pixels, width, height, pitch, x0 + 11 * CHAR_ADV, y0, line, c_text);
-
-    /* Line 2: Resolution, present path, skip/idle counts. */
-    snprintf(line, sizeof(line), "%dx%d %-2s  Skp %-3u Idl %u", g_sample.width, g_sample.height,
-             g_sample.direct_present ? "GL" : "FB", g_sample.skipped, g_sample.idle);
-    draw_text(pixels, width, height, pitch, x0, y0 + 10, line, c_text);
-
-    /* Line 3: Sampled frame GXM workload. */
-    format_count(vtx_buf, sizeof(vtx_buf), g_sample.vertices);
-    snprintf(line, sizeof(line), "Scn %-2u Drw %u/%u  Vtx %s", g_sample.scenes,
-             g_sample.gl_draws, g_sample.vita_draws, vtx_buf);
-    draw_text(pixels, width, height, pitch, x0, y0 + 20, line, c_text);
-
-    /* Line 4: Texture cache usage and hit rate. */
-    snprintf(line, sizeof(line), "Tex %u/%uM (%u/%u) Hit %.0f%%", g_sample.tex_used_mb,
-             g_sample.tex_budget_mb, g_sample.tex_slots_used, g_sample.tex_slots_total,
-             g_sample.tex_hit_pct);
-    draw_text(pixels, width, height, pitch, x0, y0 + 30, line, c_muted);
-
-    /* Divider. */
-    fill_solid(pixels, width, height, pitch, x0, y0 + 41, BAR_WIDTH, 1, rgb_pixel(48, 54, 61));
-
-    /* Sampled frame timing header. */
-    snprintf(line, sizeof(line), "Sampled frame: %.1fms (%.0f%% 60Hz)", g_sample.total_ms,
-             g_sample.total_ms * 100.0 / 16.666667);
-    draw_text(pixels, width, height, pitch, x0, y0 + 45, line, c_text);
-
-    /* Stacked timing bar. */
-    {
-        int bar_y = y0 + 55;
-        double scale_ms = g_sample.total_ms > 16.666667 ? g_sample.total_ms : 16.666667;
-        const struct {
-            double ms;
-            uint32_t color;
-        } segs[5] = {
-            {g_sample.guest_ms, c_guest},
-            {g_sample.draw_ms, c_draw},
-            {g_sample.end_ms, c_end},
-            {g_sample.present_ms, c_present},
-            {g_sample.vblank_ms, c_vblank},
-        };
-        double acc_ms = 0.0;
-        int prev_x = x0;
-
-        fill_solid(pixels, width, height, pitch, x0, bar_y, BAR_WIDTH, BAR_HEIGHT,
-                   rgb_pixel(26, 31, 38));
-
-        for (int i = 0; i < 5; i++) {
-            int next_x;
-
-            acc_ms += segs[i].ms;
-            next_x = x0 + (int)(acc_ms / scale_ms * BAR_WIDTH + 0.5);
-            if (next_x > x0 + BAR_WIDTH)
-                next_x = x0 + BAR_WIDTH;
-            if (next_x > prev_x) {
-                fill_solid(pixels, width, height, pitch, prev_x, bar_y, next_x - prev_x,
-                           BAR_HEIGHT, segs[i].color);
-                prev_x = next_x;
-            }
-        }
-
-        if (g_sample.total_ms > 16.666667) {
-            int budget_x = x0 + (int)(16.666667 / scale_ms * BAR_WIDTH + 0.5);
-
-            if (budget_x > x0 && budget_x < x0 + BAR_WIDTH)
-                fill_solid(pixels, width, height, pitch, budget_x, bar_y - 1, 1, BAR_HEIGHT + 2,
-                           rgb_pixel(255, 255, 255));
-        }
-    }
-
-    /* Breakdown legend & timings (two compact columns). */
-    draw_timing_entry(pixels, width, height, pitch, x0, y0 + 66, c_guest, "Guest",
-                      g_sample.guest_ms, c_text);
-    draw_timing_entry(pixels, width, height, pitch, x0 + 112, y0 + 66, c_draw, "Draw",
-                      g_sample.draw_ms, c_text);
-
-    draw_timing_entry(pixels, width, height, pitch, x0, y0 + 76, c_end, "End", g_sample.end_ms,
-                      c_text);
-    draw_timing_entry(pixels, width, height, pitch, x0 + 112, y0 + 76, c_present, "Pres",
-                      g_sample.present_ms, c_text);
-
-    draw_timing_entry(pixels, width, height, pitch, x0, y0 + 86, c_vblank, "Vblk",
-                      g_sample.vblank_ms, c_text);
-    snprintf(line, sizeof(line), "Total %4.1fms", g_sample.total_ms);
-    draw_text(pixels, width, height, pitch, x0 + 112 + 7, y0 + 86, line, c_muted);
+    render_panel(pixels, width, height, pitch, panel_x, panel_y);
 }
 
 const uint32_t *fps_overlay_image(int *width, int *height)
@@ -519,11 +516,10 @@ const uint32_t *fps_overlay_image(int *width, int *height)
 
     if (!fps_overlay_enabled())
         return NULL;
+    if (!fonts_init())
+        return NULL;
 
     if (g_image_dirty) {
-        /* The pane is opaque after compositing onto a black canvas; render into a
-           standalone image so GPU presentation can draw it over the game. */
-        memset(image, 0, sizeof(image));
         render_banner(image);
         g_image_dirty = false;
     }
