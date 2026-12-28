@@ -249,9 +249,7 @@ MsaaMode read_msaa_setting(const toml::table &root)
     return MsaaMode::Auto;
 }
 
-/* [settings] overlay = "modern" | "simple" | "none" | "stats".
-   Older files used the stats_overlay boolean, which only chose stats or the
-   loader default; keep reading it as the fallback. */
+/* [settings] overlay = "modern" | "simple" | "none" | "stats". */
 OverlayMode read_overlay_setting(const toml::table &root)
 {
     auto lookup = [&](const char *name) -> const toml::node * {
@@ -286,8 +284,6 @@ OverlayMode read_overlay_setting(const toml::table &root)
         }
     }
 
-    if (read_bool_setting(root, "stats_overlay", nullptr))
-        return OverlayMode::Stats;
     return OverlayMode::Modern;
 }
 
@@ -614,7 +610,6 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
     settings.insert_or_assign("msaa", msaa_mode_name(entry.settings.msaa));
     settings.insert_or_assign("overlay", overlay_mode_name(entry.settings.overlay));
-    settings.erase("stats_overlay");
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 
