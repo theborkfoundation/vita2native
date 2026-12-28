@@ -17,17 +17,30 @@ enum class MsaaMode {
 const char *msaa_mode_name(MsaaMode mode);
 MsaaMode msaa_mode_next(MsaaMode mode, bool forward);
 
+/* The bottom presentation overlay is a mode like MSAA: let each game choose
+   the loader variant, cycling through them in the settings row. */
+enum class OverlayMode {
+    Modern, /* title artwork banner (loader default) */
+    Simple, /* embedded border artwork */
+    None,   /* black bars */
+    Stats,  /* performance stats banner */
+};
+
+const char *overlay_mode_name(OverlayMode mode);
+const char *overlay_mode_label(OverlayMode mode);
+OverlayMode overlay_mode_next(OverlayMode mode, bool forward);
+
 struct GameSettings {
     bool auto_frame_skip = false;
     bool auto_render_scale = false;
     MsaaMode msaa = MsaaMode::Auto;
-    bool stats_overlay = false;
+    OverlayMode overlay = OverlayMode::Modern;
 
     /* The settings screen edits these by index, and the rows, the saved keys
        and the launch flags have to stay in the same order. */
     static constexpr int count = 4;
 
-    /* Indices 0, 1 and 3 are switches; 2 is the MSAA mode. */
+    /* Indices 0 and 1 are switches; 2 and 3 are modes. */
     bool value_at(int index) const;
     bool *field_at(int index);
 };

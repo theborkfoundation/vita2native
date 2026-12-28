@@ -272,8 +272,8 @@ int launch_game(const launcher::ConfigResult &settings,
             setenv("VITA2NATIVE_VIDEO_FRAME_SKIP", "auto", 1);
         if (request.settings.auto_render_scale)
             setenv("VITA2NATIVE_VIDEO_RENDER_SCALE", "auto", 1);
-        if (request.settings.stats_overlay)
-            setenv("VITA2NATIVE_VIDEO_OVERLAY", "stats", 1);
+        setenv("VITA2NATIVE_VIDEO_OVERLAY",
+               launcher::overlay_mode_name(request.settings.overlay), 1);
         if (request.settings.msaa != launcher::MsaaMode::Auto)
             setenv("VITA2NATIVE_GFX_MSAA", launcher::msaa_mode_name(request.settings.msaa), 1);
         execve(loader.c_str(), args, environ);
@@ -375,7 +375,7 @@ int run_screenshots(const Options &options)
         model.settings_game = 2;
         model.settings_focus = 0;
         model.games[2].settings.msaa = launcher::MsaaMode::On;
-        model.games[2].settings.stats_overlay = true;
+        model.games[2].settings.overlay = launcher::OverlayMode::Stats;
         model.modal = Modal::Settings;
         render_case(model, "14-game-settings", false, options.output);
     }

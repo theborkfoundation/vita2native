@@ -249,6 +249,48 @@ MsaaMode read_msaa_setting(const toml::table &root)
     return MsaaMode::Auto;
 }
 
+/* [settings] overlay = "modern" | "simple" | "none" | "stats".
+   Older files used the stats_overlay boolean, which only chose stats or the
+   loader default; keep reading it as the fallback. */
+OverlayMode read_overlay_setting(const toml::table &root)
+{
+    auto lookup = [&](const char *name) -> const toml::node * {
+        if (const auto *t = root.get_as<toml::table>("settings")) {
+            if (const auto *n = t->get(name))
+                return n;
+        }
+        if (const auto *t = root.get_as<toml::table>("game")) {
+            if (const auto *n = t->get(name))
+                return n;
+        }
+        return root.get(name);
+    };
+
+    const toml::node *node = lookup("overlay");
+    if (node) {
+        auto text = node->value<std::string>();
+        if (text) {
+            if (strcasecmp(text->c_str(), "modern") == 0)
+                return OverlayMode::Modern;
+            if (strcasecmp(text->c_str(), "simple") == 0)
+                return OverlayMode::Simple;
+            if (strcasecmp(text->c_str(), "none") == 0)
+                return OverlayMode::None;
+            if (strcasecmp(text->c_str(), "stats") == 0)
+                return OverlayMode::Stats;
+            fprintf(stderr,
+                    "v2n.toml: settings.overlay = \"%s\" is not modern, simple, none or "
+                    "stats; using modern\n",
+                    text->c_str());
+            return OverlayMode::Modern;
+        }
+    }
+
+    if (read_bool_setting(root, "stats_overlay", nullptr))
+        return OverlayMode::Stats;
+    return OverlayMode::Modern;
+}
+
 void append_media_field(const fs::path &game_dir, const toml::node *node,
                         std::vector<fs::path> &dest)
 {
@@ -385,7 +427,7 @@ void load_metadata(GameEntry &entry)
         entry.settings.auto_render_scale =
             read_bool_setting(root, "auto_render_scale", "auto_render_scaling");
         entry.settings.msaa = read_msaa_setting(root);
-        entry.settings.stats_overlay = read_bool_setting(root, "stats_overlay", nullptr);
+        entry.settings.overlay = read_overlay_setting(root);
     } catch (const std::exception &err) {
         fprintf(stderr, "Could not parse %s: %s\n", toml_path.string().c_str(), err.what());
     }
@@ -432,6 +474,51 @@ std::vector<GameEntry> scan_games(const fs::path &games_path)
     return games;
 }
 
+const char *overlay_mode_name(OverlayMode mode)
+{
+    switch (mode) {
+    case OverlayMode::Simple:
+        return "simple";
+    case OverlayMode::None:
+        return "none";
+    case OverlayMode::Stats:
+        return "stats";
+    case OverlayMode::Modern:
+    default:
+        return "modern";
+    }
+}
+
+const char *overlay_mode_label(OverlayMode mode)
+{
+    switch (mode) {
+    case OverlayMode::Simple:
+        return "Simple";
+    case OverlayMode::None:
+        return "None";
+    case OverlayMode::Stats:
+        return "Stats";
+    case OverlayMode::Modern:
+    default:
+        return "Modern";
+    }
+}
+
+OverlayMode overlay_mode_next(OverlayMode mode, bool forward)
+{
+    switch (mode) {
+    case OverlayMode::Modern:
+        return forward ? OverlayMode::Simple : OverlayMode::Stats;
+    case OverlayMode::Simple:
+        return forward ? OverlayMode::None : OverlayMode::Modern;
+    case OverlayMode::None:
+        return forward ? OverlayMode::Stats : OverlayMode::Simple;
+    case OverlayMode::Stats:
+    default:
+        return forward ? OverlayMode::Modern : OverlayMode::None;
+    }
+}
+
 const char *msaa_mode_name(MsaaMode mode)
 {
     switch (mode) {
@@ -471,7 +558,7 @@ bool GameSettings::value_at(int index) const
         /* The MSAA row is a mode, not a switch. */
         return msaa != MsaaMode::Off;
     case 3:
-        return stats_overlay;
+        return overlay != OverlayMode::None;
     default:
         return false;
     }
@@ -484,9 +571,8 @@ bool *GameSettings::field_at(int index)
         return &auto_frame_skip;
     case 1:
         return &auto_render_scale;
-    case 3:
-        return &stats_overlay;
     case 2:
+    case 3:
     default:
         return nullptr;
     }
@@ -527,7 +613,8 @@ bool save_game_settings(const GameEntry &entry, std::string &error_out)
     settings.insert_or_assign("auto_frame_skip", entry.settings.auto_frame_skip);
     settings.insert_or_assign("auto_render_scale", entry.settings.auto_render_scale);
     settings.insert_or_assign("msaa", msaa_mode_name(entry.settings.msaa));
-    settings.insert_or_assign("stats_overlay", entry.settings.stats_overlay);
+    settings.insert_or_assign("overlay", overlay_mode_name(entry.settings.overlay));
+    settings.erase("stats_overlay");
     settings.erase("auto_frameskip");
     settings.erase("auto_render_scaling");
 

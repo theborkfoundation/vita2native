@@ -82,8 +82,9 @@ editing and delete. Imports run in a background worker.
 ### Per-game settings
 
 The game menu opens a settings modal for frame skip, render scaling, MSAA and
-the stats overlay. Values are stored in the title's `v2n.toml` and passed to the
-loader as environment flags. Deleting a game removes its directory and
+the bottom overlay variant (`modern`, `simple`, `none` or `stats`, cycled with
+left/right or accept). Values are stored in the title's `v2n.toml` and passed to
+the loader as environment flags. Deleting a game removes its directory and
 `storage/savedata/<TITLE_ID>`.
 
 ## Controls

@@ -222,7 +222,7 @@ void sync_settings_modal(const Model &model, float progress)
         const bool focused = i == model.settings_focus;
         style_card(row.root, focused, 5.0f);
 
-        if (row.mode_pill) {
+        if (row.mode_pill && i == 2) {
             const MsaaMode mode = game.settings.msaa;
             static constexpr const char *kModeText[] = { "Auto", "On", "Off" };
             set_text(row.mode_label, kModeText[static_cast<int>(mode)]);
@@ -231,6 +231,22 @@ void sync_settings_modal(const Model &model, float progress)
                 set_border(row.mode_pill, color_bg, 0, 0);
                 lv_obj_set_style_text_color(row.mode_label, C(color_bg), 0);
             } else if (mode == MsaaMode::Off) {
+                set_bg(row.mode_pill, color_surface, 255);
+                set_border(row.mode_pill, color_border_strong, 255, S_border(1));
+                lv_obj_set_style_text_color(row.mode_label, C(color_text_mute), 0);
+            } else {
+                set_bg(row.mode_pill, color_surface_3, 255);
+                set_border(row.mode_pill, color_border_strong, 255, S_border(1));
+                lv_obj_set_style_text_color(row.mode_label, C(color_text_dim), 0);
+            }
+        } else if (row.mode_pill) {
+            const OverlayMode mode = game.settings.overlay;
+            set_text(row.mode_label, overlay_mode_label(mode));
+            if (mode == OverlayMode::Stats) {
+                set_bg(row.mode_pill, color_accent, 255);
+                set_border(row.mode_pill, color_bg, 0, 0);
+                lv_obj_set_style_text_color(row.mode_label, C(color_bg), 0);
+            } else if (mode == OverlayMode::None) {
                 set_bg(row.mode_pill, color_surface, 255);
                 set_border(row.mode_pill, color_border_strong, 255, S_border(1));
                 lv_obj_set_style_text_color(row.mode_label, C(color_text_mute), 0);
@@ -460,13 +476,13 @@ void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
         "Auto frame skip",
         "Auto render scaling",
         "MSAA",
-        "Stats overlay",
+        "Bottom overlay",
     };
     static constexpr const char *kSubtitles[GameSettings::count] = {
         "Skip frames when below 60 Hz",
         "Render at display resolution",
         "Follow the GPU, or force it on or off",
-        "Show performance statistics",
+        "Modern, simple, none or stats",
     };
 
     for (int i = 0; i < GameSettings::count; ++i) {
@@ -476,17 +492,18 @@ void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
         row.title = label(row.root, 14, 8, kTitles[i], fonts.medium_16, color_text, 360);
         row.subtitle = label(row.root, 14, 29, kSubtitles[i], fonts.body_16, color_text_dim,
                              360);
-        if (i == 2) {
+        if (i == 2 || i == 3) {
             row.mode_pill = box(row.root, 392, 15, 76, 28, color_surface_3, 255, 4, 1,
                                 color_border_strong);
-            row.mode_label = centered_label(row.mode_pill, "Auto", fonts.mono_16, color_text_dim);
+            row.mode_label = centered_label(row.mode_pill, i == 2 ? "Auto" : "Modern",
+                                            fonts.mono_16, color_text_dim);
         } else {
             row.switch_track = box(row.root, 420, 16, 48, 26, 0x27272a, 255, 4);
             row.switch_thumb = box(row.switch_track, 4, 4, 18, 18, color_text_mute, 255, 3);
         }
     }
 
-    s.hint = label(s.card, 0, 0, "A TOGGLE    B CLOSE", fonts.mono_16, color_text_mute);
+    s.hint = label(s.card, 0, 0, "A CHANGE    B CLOSE", fonts.mono_16, color_text_mute);
     set_letter_space(s.hint, 1);
     lv_obj_align(s.hint, LV_ALIGN_BOTTOM_RIGHT, -S(24), -S(16));
 

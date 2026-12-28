@@ -556,6 +556,11 @@ void Model::set_setting(std::optional<bool> value)
         if (next == game.settings.msaa)
             return;
         game.settings.msaa = next;
+    } else if (settings_focus == 3) {
+        const OverlayMode next = overlay_mode_next(game.settings.overlay, value.value_or(true));
+        if (next == game.settings.overlay)
+            return;
+        game.settings.overlay = next;
     } else {
         bool *field = game.settings.field_at(settings_focus);
         if (!field)
