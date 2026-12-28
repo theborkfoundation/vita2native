@@ -224,6 +224,7 @@ static void gles_destroy_impl(HostGles *g)
             g->glDeleteTextures(1, &g->present_texture);
             g->glDeleteTextures(1, &g->border_texture);
             g->glDeleteTextures(1, &g->overlay_texture);
+            g->glDeleteTextures(1, &g->pointer_texture);
         }
         if (g->glDeleteProgram)
             g->glDeleteProgram(g->present_program);
@@ -679,18 +680,19 @@ static bool gles_create_present_program(HostGles *g)
         "in vec2 v_uv;\n"
         "uniform sampler2D u_tex;\n"
         "uniform float u_flip;\n"
+        "uniform float u_alpha_blend;\n"
         "out vec4 o_color;\n"
         "void main() {\n"
         "    vec2 uv = v_uv;\n"
         "    if (u_flip > 0.5) uv.y = 1.0 - uv.y;\n"
         /*
-         * Alpha is forced to 1: the guest's render target keeps the alpha it
-         * blended with, and a window that is composited per pixel (the VNC X
-         * server is) would then blend the presented frame against black -
-         * Shakedown's white logo card came out dark, with only the opaque FPS
-         * overlay unaffected. The scanout path ignores alpha either way.
+         * Opaque frames force alpha to 1: the guest's render target keeps the
+         * alpha it blended with, and a window that is composited per pixel
+         * (the VNC X server is) would otherwise blend the frame against black.
+         * The virtual pointer opts into alpha blending via u_alpha_blend.
          */
-        "    o_color = vec4(texture(u_tex, uv).rgb, 1.0);\n"
+        "    vec4 c = texture(u_tex, uv);\n"
+        "    o_color = vec4(c.rgb, mix(1.0, c.a, u_alpha_blend));\n"
         "}\n";
     GLuint vertex = gles_compile_present_shader(g, GL_VERTEX_SHADER, vertex_source);
     GLuint fragment = 0;
@@ -725,7 +727,9 @@ static bool gles_create_present_program(HostGles *g)
     g->glUseProgram(program);
     g->glUniform1i(g->glGetUniformLocation(program, "u_tex"), 0);
     g->present_flip_uniform = g->glGetUniformLocation(program, "u_flip");
+    g->present_alpha_uniform = g->glGetUniformLocation(program, "u_alpha_blend");
     g->glUniform1f(g->present_flip_uniform, 1.0f);
+    g->glUniform1f(g->present_alpha_uniform, 0.0f);
     g->glUseProgram(0);
 
     if (!g->present_vao)
@@ -871,6 +875,99 @@ static void gles_draw_overlay(HostGles *g, int window_width, int window_height, 
     g->glBindVertexArray(0);
     g->glBindTexture(GL_TEXTURE_2D, 0);
     g->glUseProgram(0);
+}
+
+static bool gles_create_pointer_texture(HostGles *g)
+{
+    int width = 0, height = 0;
+    unsigned char *pixels = host_pointer_image_load(&width, &height);
+
+    if (!pixels || width <= 0 || height <= 0) {
+        if (pixels)
+            host_overlay_image_free(pixels);
+        return false;
+    }
+    g->glActiveTexture(GL_TEXTURE0);
+    g->glGenTextures(1, &g->pointer_texture);
+    if (!g->pointer_texture) {
+        host_overlay_image_free(pixels);
+        return false;
+    }
+    g->glBindTexture(GL_TEXTURE_2D, g->pointer_texture);
+    g->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    g->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                    pixels);
+    g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    g->glBindTexture(GL_TEXTURE_2D, 0);
+    host_overlay_image_free(pixels);
+    g->pointer_tex_width = width;
+    g->pointer_tex_height = height;
+    return true;
+}
+
+/* Kenney's hand_point outline points up-left: the fingertip hotspot is at
+   (9, 3) in the 32x32 source image. Draw at 24 px for a 640-wide output,
+   scaled with the window like the bottom overlay. */
+static void gles_draw_pointer(HostGles *g, int window_width, int window_height, int guest_width,
+                              int guest_height)
+{
+    HostPresentRect rect;
+    int size;
+    int x, y_top, gl_y;
+
+    if (!g->pointer_visible || !g->present_program)
+        return;
+    if (!g->pointer_texture && !gles_create_pointer_texture(g))
+        return;
+    rect = host_present_layout(window_width, window_height, guest_width, guest_height);
+    size = (24 * window_width + 320) / 640;
+    if (size < 8)
+        size = 8;
+
+    x = rect.x + (int)(g->pointer_u * (float)rect.width + 0.5f) -
+        (9 * size + g->pointer_tex_width / 2) / g->pointer_tex_width;
+    y_top = rect.y + (int)(g->pointer_v * (float)rect.height + 0.5f) -
+            (3 * size + g->pointer_tex_height / 2) / g->pointer_tex_height;
+    gl_y = window_height - y_top - size;
+
+    g->glUseProgram(g->present_program);
+    g->glUniform1f(g->present_flip_uniform, 1.0f);
+    g->glUniform1f(g->present_alpha_uniform, 1.0f);
+    g->glEnable(GL_BLEND);
+    g->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    g->glViewport(x, gl_y, size, size);
+    g->glActiveTexture(GL_TEXTURE0);
+    g->glBindTexture(GL_TEXTURE_2D, g->pointer_texture);
+    g->glBindVertexArray(g->present_vao);
+    g->glDrawArrays(GL_TRIANGLES, 0, 3);
+    g->glBindVertexArray(0);
+    g->glBindTexture(GL_TEXTURE_2D, 0);
+    g->glUniform1f(g->present_alpha_uniform, 0.0f);
+    g->glDisable(GL_BLEND);
+    g->glUseProgram(0);
+}
+
+void host_gfx_gl_set_pointer(HostGpuDevice device, bool visible, float u, float v)
+{
+    HostGles *g = device->impl;
+
+    if (!g)
+        return;
+    if (u < 0.0f)
+        u = 0.0f;
+    if (u > 1.0f)
+        u = 1.0f;
+    if (v < 0.0f)
+        v = 0.0f;
+    if (v > 1.0f)
+        v = 1.0f;
+    g->pointer_visible = visible;
+    g->pointer_u = u;
+    g->pointer_v = v;
 }
 
 /*
@@ -1289,6 +1386,7 @@ void host_gfx_gl_present_framebuffer(HostGpuDevice device, const void *rgba, int
         g->glUseProgram(0);
         g->glBindTexture(GL_TEXTURE_2D, 0);
         gles_draw_overlay(g, window_width, window_height, viewport_y);
+        gles_draw_pointer(g, window_width, window_height, width, height);
     }
 
     g->eglSwapBuffers(g->display, g->window_surface);
@@ -1434,6 +1532,7 @@ void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int
         gles_present_rect(window_width, window_height, width, height, &viewport_x, &viewport_y,
                           &viewport_width, &viewport_height);
         gles_draw_overlay(g, window_width, window_height, viewport_y);
+        gles_draw_pointer(g, window_width, window_height, width, height);
     }
 
     if (debug_present) {

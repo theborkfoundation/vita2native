@@ -276,6 +276,8 @@ int launch_game(const launcher::ConfigResult &settings,
                launcher::overlay_mode_name(request.settings.overlay), 1);
         if (request.settings.msaa != launcher::MsaaMode::Auto)
             setenv("VITA2NATIVE_GFX_MSAA", launcher::msaa_mode_name(request.settings.msaa), 1);
+        if (request.settings.virtual_pointer)
+            setenv("VITA2NATIVE_INPUT_VIRTUAL_POINTER", "1", 1);
         execve(loader.c_str(), args, environ);
         std::fprintf(stderr, "Failed to launch %s: %s\n", loader.c_str(), std::strerror(errno));
         _exit(127);

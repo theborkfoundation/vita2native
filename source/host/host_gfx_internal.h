@@ -32,6 +32,7 @@ void host_gfx_gl_present_framebuffer(HostGpuDevice device, const void *rgba, int
 void host_gfx_gl_present_texture(HostGpuDevice device, unsigned int texture, int width, int height);
 void host_gfx_gl_set_overlay(HostGpuDevice device, const void *rgba, int width, int height,
                              unsigned int serial);
+void host_gfx_gl_set_pointer(HostGpuDevice device, bool visible, float u, float v);
 
 /*
  * Staged readback: blit `framebuffer` into a linear dma-buf and return its CPU

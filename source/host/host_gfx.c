@@ -196,6 +196,15 @@ void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width, int
         host_gfx_gl_set_overlay(device, rgba, width, height, serial);
 }
 
+void host_gpu_set_pointer(HostGpuDevice device, bool visible, float u, float v)
+{
+    if (!device)
+        return;
+
+    if (device->backend == HOST_GPU_BACKEND_GLES)
+        host_gfx_gl_set_pointer(device, visible, u, v);
+}
+
 HostGpuMemBlock host_gpu_memblock_create(void *cpu_addr, size_t size)
 {
     HostGpuMemBlock block = malloc(sizeof(*block));

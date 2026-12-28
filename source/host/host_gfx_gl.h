@@ -190,8 +190,15 @@ typedef struct HostGles {
     GLuint border_texture;
     bool border_flip;
     GLuint overlay_texture;
+    GLuint pointer_texture;
+    int pointer_tex_width;
+    int pointer_tex_height;
+    bool pointer_visible;
+    float pointer_u;
+    float pointer_v;
     GLuint present_vao;
     GLint present_flip_uniform;
+    GLint present_alpha_uniform;
     int present_tex_width;
     int present_tex_height;
     int overlay_width;

@@ -35,12 +35,13 @@ struct GameSettings {
     bool auto_render_scale = false;
     MsaaMode msaa = MsaaMode::Auto;
     OverlayMode overlay = OverlayMode::Modern;
+    bool virtual_pointer = false;
 
     /* The settings screen edits these by index, and the rows, the saved keys
        and the launch flags have to stay in the same order. */
-    static constexpr int count = 4;
+    static constexpr int count = 5;
 
-    /* Indices 0 and 1 are switches; 2 and 3 are modes. */
+    /* Indices 0, 1 and 4 are switches; 2 and 3 are modes. */
     bool value_at(int index) const;
     bool *field_at(int index);
 };

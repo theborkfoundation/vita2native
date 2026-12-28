@@ -116,6 +116,12 @@ bool host_gpu_read_target(HostGpuDevice device, unsigned int framebuffer, int wi
 void host_gpu_set_overlay(HostGpuDevice device, const void *rgba, int width, int height,
                           unsigned int serial);
 
+/*
+ * Sets the virtual touch pointer drawn over the next presented frame.
+ * Coordinates are normalised into the guest frame rectangle.
+ */
+void host_gpu_set_pointer(HostGpuDevice device, bool visible, float u, float v);
+
 HostGpuMemBlock host_gpu_memblock_create(void *cpu_addr, size_t size);
 void host_gpu_memblock_destroy(HostGpuMemBlock block);
 

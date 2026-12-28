@@ -77,6 +77,14 @@ With no pad attached, the arrow keys drive the left stick and `I`/`J`/`K`/`L`
 the D-pad; `Z`/`X`/`A`/`S` are Cross/Circle/Square/Triangle, `Q`/`E` are L1/R1,
 `1`/`2` are L2/R2, `Space` is Start and `Tab` is Select.
 
+With `VITA2NATIVE_INPUT_VIRTUAL_POINTER=1` — the launcher's per-game **Virtual
+pointer** setting — clicking the right stick (R3) toggles a virtual touch
+pointer over the game frame. While cursor mode is active the right stick moves
+the pointer, Cross taps/drags at its position, and both inputs are withheld
+from the guest. The pointer is Kenney's CC0 `hand_point` outline icon rendered
+at 24 px; the license is in
+[`source/launcher/assets/KENNEY-CURSOR-PACK-LICENSE.txt`](source/launcher/assets/KENNEY-CURSOR-PACK-LICENSE.txt).
+
 Vita device paths are remapped below `vita2native/`:
 
 | Vita path | Linux path |
@@ -206,12 +214,13 @@ prints the same table with the current values.
 | `VITA2NATIVE_VIDEO_NO_DMABUF_READBACK=1` | use `glReadPixels` instead of blitting into a linear dma-buf |
 | `VITA2NATIVE_VIDEO_RENDER_SCALE=auto` | draw at the display's resolution (or a fixed 0.25–1.0 ratio) |
 | `VITA2NATIVE_VIDEO_RENDER_SCALE_SCOPE=present` | scale only the target that is presented (default `all`) |
+| `VITA2NATIVE_INPUT_VIRTUAL_POINTER=1` | R3 toggles the right-stick virtual touch pointer (also per-game in the launcher) |
 
 The stats overlay replaces the bottom artwork when there is enough space below
 the game; otherwise it overlaps the bottom of the game. CPU and memory clocks
 are shown when Linux exposes them, and available memory comes from
-`MemAvailable` in `/proc/meminfo`. The banner uses the embedded Inter Semibold
-font shared with the launcher ([license](source/launcher/assets/INTER-LICENSE.txt)).
+`MemAvailable` in `/proc/meminfo`. The banner uses the embedded JetBrains Mono Nerd Font
+subset ([license](source/launcher/assets/JETBRAINS-MONO-LICENSE.txt)).
 
 Headless capture and scripted input, which is how titles are validated without a
 panel:

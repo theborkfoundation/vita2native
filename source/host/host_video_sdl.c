@@ -88,6 +88,17 @@ struct HostVideo {
     HostPadState pad;
     HostTouchState touch;
     bool touch_latched;
+    bool virtual_pointer_enabled;
+    bool pointer_r3_held;
+    bool pointer_active;
+    bool pointer_down;
+    bool pointer_latched;
+    bool pointer_suppress_tap;
+    uint16_t pointer_x;
+    uint16_t pointer_y;
+    uint16_t pointer_touch_x;
+    uint16_t pointer_touch_y;
+    uint64_t pointer_last_ns;
     bool rumble_pending;
     uint16_t rumble_low;
     uint16_t rumble_high;
@@ -622,6 +633,106 @@ static void video_sample_touch(HostVideo *video)
     pthread_mutex_unlock(&video->lock);
 }
 
+#define VIRTUAL_POINTER_DEADZONE 24
+#define VIRTUAL_POINTER_SPEED    1500.0f
+
+static float virtual_pointer_axis(int value)
+{
+    int delta = value - 128;
+    int magnitude = delta < 0 ? -delta : delta;
+    float scaled;
+
+    if (magnitude <= VIRTUAL_POINTER_DEADZONE)
+        return 0.0f;
+    scaled = (float)(magnitude - VIRTUAL_POINTER_DEADZONE) /
+             (float)(127 - VIRTUAL_POINTER_DEADZONE);
+    return delta < 0 ? -scaled : scaled;
+}
+
+/* Right-stick click toggles cursor mode; while it is on, the right stick moves
+   the touch pointer and Cross taps. Inputs consumed by the pointer are removed
+   from the pad state before the guest sees them. */
+static void video_update_virtual_pointer(HostVideo *video, unsigned int *buttons, uint8_t *rx,
+                                         uint8_t *ry, uint64_t now_ns)
+{
+    unsigned int raw_buttons = *buttons;
+    uint8_t raw_rx = *rx, raw_ry = *ry;
+    bool r3 = (raw_buttons & SCE_CTRL_R3) != 0;
+    bool r3_pressed = r3 && !video->pointer_r3_held;
+    bool cross = (raw_buttons & SCE_CTRL_CROSS) != 0;
+
+    if (!video->virtual_pointer_enabled)
+        return;
+
+    *buttons &= ~SCE_CTRL_R3;
+    video->pointer_r3_held = r3;
+
+    pthread_mutex_lock(&video->lock);
+    if (r3_pressed) {
+        video->pointer_active = !video->pointer_active;
+        video->pointer_last_ns = now_ns;
+        video->pointer_touch_x = video->pointer_x;
+        video->pointer_touch_y = video->pointer_y;
+        video->pointer_down = false;
+        video->pointer_latched = false;
+        video->pointer_suppress_tap = video->pointer_active && cross;
+    }
+
+    if (video->pointer_active) {
+        if (video->pointer_last_ns && now_ns > video->pointer_last_ns) {
+            uint64_t dt_ns = now_ns - video->pointer_last_ns;
+            float fx = virtual_pointer_axis(raw_rx);
+            float fy = virtual_pointer_axis(raw_ry);
+
+            if (dt_ns > 100000000ull)
+                dt_ns = 100000000ull;
+            if (fx != 0.0f || fy != 0.0f) {
+                float seconds = (float)dt_ns / 1e9f;
+                float nx = (float)video->pointer_x + fx * VIRTUAL_POINTER_SPEED * seconds;
+                float ny = (float)video->pointer_y + fy * VIRTUAL_POINTER_SPEED * seconds;
+                int ix = (int)(nx + (nx >= 0.0f ? 0.5f : -0.5f));
+                int iy = (int)(ny + (ny >= 0.0f ? 0.5f : -0.5f));
+
+                if (ix < 0)
+                    ix = 0;
+                if (ix >= TOUCH_PANEL_WIDTH)
+                    ix = TOUCH_PANEL_WIDTH - 1;
+                if (iy < 0)
+                    iy = 0;
+                if (iy >= TOUCH_PANEL_HEIGHT)
+                    iy = TOUCH_PANEL_HEIGHT - 1;
+                video->pointer_x = (uint16_t)ix;
+                video->pointer_y = (uint16_t)iy;
+            }
+        }
+
+        if (video->pointer_suppress_tap) {
+            if (!cross)
+                video->pointer_suppress_tap = false;
+        } else if (cross) {
+            video->pointer_touch_x = video->pointer_x;
+            video->pointer_touch_y = video->pointer_y;
+            if (!video->pointer_down)
+                video->pointer_latched = true;
+            video->pointer_down = true;
+        } else {
+            video->pointer_down = false;
+        }
+
+        *rx = 128;
+        *ry = 128;
+        *buttons &= ~SCE_CTRL_CROSS;
+    } else {
+        video->pointer_down = false;
+        video->pointer_latched = false;
+        video->pointer_suppress_tap = false;
+        video->pointer_touch_x = video->pointer_x;
+        video->pointer_touch_y = video->pointer_y;
+    }
+    video->pointer_last_ns = now_ns;
+    pthread_mutex_unlock(&video->lock);
+}
+
 static void video_sample_input(HostVideo *video)
 {
     unsigned int buttons = 0;
@@ -754,6 +865,8 @@ static void video_sample_input(HostVideo *video)
         }
     }
 
+    video_update_virtual_pointer(video, &buttons, &rx, &ry, video_now_ns());
+
     if (vita2native_env_flag("VITA2NATIVE_DEBUG_INPUT")) {
         static unsigned int sampled;
         static unsigned int last_buttons;
@@ -827,9 +940,17 @@ bool host_video_touch_state(HostTouchState *state)
         return false;
 
     pthread_mutex_lock(&video->lock);
-    *state = video->touch;
-    state->down = video->touch.down || video->touch_latched;
-    video->touch_latched = false;
+    if (video->virtual_pointer_enabled && video->pointer_active) {
+        state->active = true;
+        state->down = video->pointer_down || video->pointer_latched;
+        state->x = video->pointer_touch_x;
+        state->y = video->pointer_touch_y;
+        video->pointer_latched = false;
+    } else {
+        *state = video->touch;
+        state->down = video->touch.down || video->touch_latched;
+        video->touch_latched = false;
+    }
     pthread_mutex_unlock(&video->lock);
     return true;
 }
@@ -928,6 +1049,12 @@ HostVideo *host_video_open(void)
     video = calloc(1, sizeof(*video));
     if (!video)
         goto fail;
+    video->virtual_pointer_enabled = vita2native_env_flag("VITA2NATIVE_INPUT_VIRTUAL_POINTER");
+    video->pointer_x = TOUCH_PANEL_WIDTH / 2;
+    video->pointer_y = TOUCH_PANEL_HEIGHT / 2;
+    video->pointer_touch_x = video->pointer_x;
+    video->pointer_touch_y = video->pointer_y;
+    video->pointer_last_ns = video_now_ns();
 
     video->windowed = vita2native_env_flag("VITA2NATIVE_VIDEO_WINDOWED");
     video->swap_ab = vita2native_env_flag("VITA2NATIVE_INPUT_SWAP_AB");
@@ -1100,6 +1227,20 @@ static HostGpuDevice video_ensure_egl(HostVideo *video)
     return device;
 }
 
+static void video_publish_pointer(HostVideo *video, HostGpuDevice device)
+{
+    bool visible;
+    uint16_t x, y;
+
+    pthread_mutex_lock(&video->lock);
+    visible = video->virtual_pointer_enabled && video->pointer_active;
+    x = video->pointer_x;
+    y = video->pointer_y;
+    pthread_mutex_unlock(&video->lock);
+    host_gpu_set_pointer(device, visible, (float)x / (float)TOUCH_PANEL_WIDTH,
+                         (float)y / (float)TOUCH_PANEL_HEIGHT);
+}
+
 void host_video_present(HostVideo *video, const void *rgba, int width, int height,
                         int pitch_pixels)
 {
@@ -1119,6 +1260,7 @@ void host_video_present(HostVideo *video, const void *rgba, int width, int heigh
         video->guest_height = height;
         host_gpu_set_overlay(device, video->overlay_pixels, video->overlay_width,
                              video->overlay_height, video->overlay_serial);
+        video_publish_pointer(video, device);
         host_gpu_present_framebuffer(device, rgba, width, height, pitch_pixels);
     }
 }
@@ -1138,6 +1280,7 @@ bool host_video_present_texture(HostVideo *video, unsigned int texture, int widt
     video->guest_height = height;
     host_gpu_set_overlay(device, video->overlay_pixels, video->overlay_width,
                          video->overlay_height, video->overlay_serial);
+    video_publish_pointer(video, device);
     host_gpu_present_texture(device, texture, width, height);
     return true;
 }
@@ -1212,5 +1355,14 @@ __attribute__((weak)) void host_gpu_set_overlay(HostGpuDevice device, const void
     (void)width;
     (void)height;
     (void)serial;
+}
+
+__attribute__((weak)) void host_gpu_set_pointer(HostGpuDevice device, bool visible, float u,
+                                                float v)
+{
+    (void)device;
+    (void)visible;
+    (void)u;
+    (void)v;
 }
 #endif

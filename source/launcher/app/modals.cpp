@@ -246,7 +246,7 @@ void sync_settings_modal(const Model &model, float progress)
     const lv_opa_t backdrop_opa = static_cast<lv_opa_t>(std::lround(200.0f * progress));
     lv_obj_set_style_bg_opa(s.backdrop, backdrop_opa, 0);
     set_opa_if_changed(s.card, static_cast<lv_opa_t>(std::lround(255.0f * progress)));
-    set_pos_if_changed(s.card, S(60), S(40 + 8.0f * (1.0f - progress)));
+    set_pos_if_changed(s.card, S(60), S(20 + 8.0f * (1.0f - progress)));
 }
 
 void sync_search_keyboard(const Model &model, uint32_t now)
@@ -444,7 +444,7 @@ void build_search_keyboard(SearchKeyboardWidgets &k, lv_obj_t *parent)
 void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
 {
     s.backdrop = box(parent, 0, 0, screen_width, screen_height, color_bg, 200);
-    s.card = box(s.backdrop, 60, 40, 520, 400, color_surface_2, 255, 8, 1,
+    s.card = box(s.backdrop, 60, 20, 520, 440, color_surface_2, 255, 8, 1,
                  color_border_strong);
 
     s.eyebrow = label(s.card, 24, 18, "GAME SETTINGS", fonts.mono_16, color_text_mute);
@@ -457,20 +457,22 @@ void build_settings_modal(SettingsModalWidgets &s, lv_obj_t *parent)
         "Auto render scaling",
         "MSAA",
         "Bottom overlay",
+        "Virtual pointer",
     };
     static constexpr const char *kSubtitles[GameSettings::count] = {
         "Skip frames when below 60 Hz",
         "Render at display resolution",
         "Follow the GPU, or force it on or off",
         "Modern, simple, none or stats",
+        "R3 toggles the right-stick touch cursor",
     };
 
     for (int i = 0; i < GameSettings::count; ++i) {
         SettingRowWidgets &row = s.rows[static_cast<size_t>(i)];
-        row.root = box(s.card, 16, 94.0f + i * 66.0f, 488, 58, color_surface, 255, 5, 1,
+        row.root = box(s.card, 16, 90.0f + i * 64.0f, 488, 56, color_surface, 255, 5, 1,
                        color_border);
-        row.title = label(row.root, 14, 8, kTitles[i], fonts.medium_16, color_text, 360);
-        row.subtitle = label(row.root, 14, 29, kSubtitles[i], fonts.body_16, color_text_dim,
+        row.title = label(row.root, 14, 7, kTitles[i], fonts.medium_16, color_text, 360);
+        row.subtitle = label(row.root, 14, 28, kSubtitles[i], fonts.body_16, color_text_dim,
                              360);
         if (i == 2 || i == 3) {
             row.mode_pill = box(row.root, 392, 15, 76, 28, color_surface_3, 255, 4, 1,

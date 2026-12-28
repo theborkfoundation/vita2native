@@ -190,6 +190,17 @@ add_custom_command(OUTPUT "${VITA2NATIVE_STATS_BOLD_HEADER}"
             "${CMAKE_SOURCE_DIR}/source/launcher/embed_asset.py"
     VERBATIM)
 
+# The virtual touch pointer uses Kenney's CC0 hand_point outline PNG (32x32).
+set(VITA2NATIVE_POINTER_PNG_HEADER "${CMAKE_BINARY_DIR}/generated/v2n_pointer_png.h")
+add_custom_command(OUTPUT "${VITA2NATIVE_POINTER_PNG_HEADER}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/generated"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/source/launcher/embed_asset.py"
+            "${CMAKE_SOURCE_DIR}/source/launcher/assets/kenney_cursor_hand_point.png"
+            "${VITA2NATIVE_POINTER_PNG_HEADER}" v2n_pointer_png
+    DEPENDS "${CMAKE_SOURCE_DIR}/source/launcher/assets/kenney_cursor_hand_point.png"
+            "${CMAKE_SOURCE_DIR}/source/launcher/embed_asset.py"
+    VERBATIM)
+
 # The modern Ukiyo-e banner sets the title in Liberation Serif Bold.
 set(VITA2NATIVE_SERIF_FONT_HEADER "${CMAKE_BINARY_DIR}/generated/v2n_serif_font.h")
 add_custom_command(OUTPUT "${VITA2NATIVE_SERIF_FONT_HEADER}"
@@ -212,6 +223,7 @@ set(VITA2NATIVE_HOST_GFX_SOURCES
     "${VITA2NATIVE_STATS_FONT_HEADER}"
     "${VITA2NATIVE_STATS_BOLD_HEADER}"
     "${VITA2NATIVE_SERIF_FONT_HEADER}"
+    "${VITA2NATIVE_POINTER_PNG_HEADER}"
     source/host/host_kms_present.c
     source/host/host_gfx_null.c
 )

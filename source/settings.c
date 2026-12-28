@@ -66,6 +66,7 @@ static const Setting g_settings[] = {
     STR("VITA2NATIVE_INPUT_PAD_SCRIPT", "frame-keyed pad script, e.g. 30:down,32:,38:cross"),
     FLAG("VITA2NATIVE_INPUT_SWAP_AB", "swap cross and circle on every input source"),
     STR("VITA2NATIVE_INPUT_TOUCH_SCRIPT", "frame-keyed touch script, same syntax as CTRL_SCRIPT"),
+    FLAG("VITA2NATIVE_INPUT_VIRTUAL_POINTER", "R3 toggles the right-stick virtual touch pointer"),
 
     /* Memory. */
     INT("VITA2NATIVE_MEM_FREE_SIZE", "override the free-memory size reported to titles"),
