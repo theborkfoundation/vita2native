@@ -194,16 +194,18 @@ Notes that save time:
 An x86_64 Ubuntu 24.04 VM at `ssh ubuntu`, running a `handbeam-session`
 sway/virpipe session. It does not have the armhf multiarch runtime installed
 system-wide, so a bare `./vita2native` through binfmt fails with
-`arm-binfmt-P: Could not open '/lib/ld-linux-armhf.so.3'`. The repo's Debian
-armhf sysroot (`build/sysroot-armhf`, populated by `tools/debian-sysroot.py`)
-contains the armhf loader and libraries. QEMU user-mode uses it when
-`QEMU_LD_PREFIX` is set, so background tasks can run the loader directly:
+`arm-binfmt-P: Could not open '/lib/ld-linux-armhf.so.3'`. The dedicated
+`~/Projects/multi-sysroot` checkout provides the Ubuntu noble armhf sysroot at
+`~/Projects/multi-sysroot/build/sysroot-armhf` (populated with `uv run
+multi-sysroot populate armhf`), including the armhf loader and libraries. QEMU
+user-mode uses it when `QEMU_LD_PREFIX` is set, so background tasks can run the
+loader directly:
 
 ```sh
 scp build/release/vita2native ubuntu:~/vita2native/vita2native
 ssh ubuntu '/home/bachnx/.local/bin/handbeam-session run \
   --name=<task> --dir=/home/bachnx/vita2native \
-  --env QEMU_LD_PREFIX=/home/bachnx/Projects/vita2native/build/sysroot-armhf \
+  --env QEMU_LD_PREFIX=/home/bachnx/Projects/multi-sysroot/build/sysroot-armhf \
   --background -- ./vita2native games/<TITLEID>/eboot.bin'
 ```
 
@@ -218,7 +220,7 @@ ssh ubuntu '/home/bachnx/.local/bin/handbeam-session run \
   via `handbeam-session run` inherit the Wayland and VirGL environment directly.
   `handbeam-session status` reports the `virpipe` service and socket as enabled.
 - Alternatively pass the sysroot explicitly:
-  `/usr/bin/qemu-arm-static -L /home/bachnx/Projects/vita2native/build/sysroot-armhf ...`.
+  `/usr/bin/qemu-arm-static -L /home/bachnx/Projects/multi-sysroot/build/sysroot-armhf ...`.
   Setting `QEMU_LD_PREFIX` in the environment (or via `handbeam-session run
   --env`) is the same thing without changing the command.
 
