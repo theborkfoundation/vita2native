@@ -244,6 +244,39 @@ ssh scratchvm 'cd ~/v2n && ~/.local/bin/sway-vnc-kiosk run \
   (`cat /sys/kernel/debug/dri/0/clients`) before blaming the code — a blocked
   `head -c 4 /dev/dri/card0` will hold it.
 
+### ubuntu (x86_64 Ubuntu 24.04 VM)
+
+A second x86_64 Ubuntu 24.04 VM at `ssh ubuntu`, running a
+`handbeam-session` sway/virpipe session instead of `sway-vnc-kiosk`. It does
+not have the armhf multiarch runtime installed system-wide, so a bare
+`./vita2native` through binfmt fails with
+`arm-binfmt-P: Could not open '/lib/ld-linux-armhf.so.3'`. The repo's Debian
+armhf sysroot (`build/sysroot-armhf`, populated by `tools/debian-sysroot.py`)
+contains the armhf loader and libraries. QEMU user-mode uses it when
+`QEMU_LD_PREFIX` is set, so background tasks can run the loader directly:
+
+```sh
+scp build/release/vita2native ubuntu:~/vita2native/vita2native
+ssh ubuntu '/home/bachnx/.local/bin/handbeam-session run \
+  --name=<task> --dir=/home/bachnx/vita2native \
+  --env QEMU_LD_PREFIX=/home/bachnx/Projects/vita2native/build/sysroot-armhf \
+  --background -- ./vita2native games/<TITLEID>/eboot.bin'
+```
+
+- `handbeam-session` is in `~/.local/bin`, not on a non-interactive `PATH`;
+  call it by full path. `run --background` starts a transient
+  `handbeam-task-<name>.service`; `handbeam-session tasks` lists active tasks.
+- `--dir` is required for background tasks: without it the service does not
+  inherit the caller's working directory (the loader needs `launcher.toml` in
+  its cwd).
+- The session injects `WAYLAND_DISPLAY=sway-kiosk`, `GALLIUM_DRIVER=virpipe`
+  and `VTEST_SOCKET_NAME=/run/user/1000/virpipe/vtest.sock`, so no
+  `sway-vnc-kiosk` or `virpipe` wrapper is needed.
+- Alternatively pass the sysroot explicitly:
+  `/usr/bin/qemu-arm-static -L /home/bachnx/Projects/vita2native/build/sysroot-armhf ...`.
+  Setting `QEMU_LD_PREFIX` in the environment (or via `handbeam-session run
+  --env`) is the same thing without changing the command.
+
 ### vm (this Mac, port-forwarded)
 
 aarch64 Ubuntu 22.04 at `127.0.0.1:2222` (host alias `vm`). Useful for native
