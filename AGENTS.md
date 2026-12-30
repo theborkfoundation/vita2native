@@ -120,11 +120,8 @@ directory; a run started elsewhere creates a fresh `storage/` beside it:
 ssh <host> 'cd ~/vita2native && ./vita2native games/<TITLEID>/eboot.bin'
 ```
 
-The binary keeps the name `vita2native`. That no longer collides with anything:
-the guest root is `storage/`, not a directory named after the binary. Beds that
-still use the older `~/v2n/v2n-arm` layout behave the same way — with no
-`launcher.toml` the loader falls back to `storage/` in the working directory,
-which is why the scratchvm commands below run from `~/v2n`.
+The binary keeps the name `vita2native`. The guest root is `storage/`, not a
+directory named after the binary.
 
 A running binary cannot be overwritten (`text file busy` on ARM). Stop it first,
 or upload to a temporary name and move:
@@ -170,8 +167,7 @@ cp -Rf "$V3K/cache/decrypted_selfs/$ID/sce_sys/."    /tmp/stage-$ID/$ID/sce_sys/
 
 Then copy the title into the install directory's `games/`:
 `<host>:~/vita2native/games/<TITLEID>/`, so `eboot.bin` sits at
-`~/vita2native/games/<TITLEID>/eboot.bin`. Beds still on the older layout use
-`~/vita-games/<TITLEID>/` instead, as the scratchvm examples below do.
+`~/vita2native/games/<TITLEID>/eboot.bin`.
 
 Notes that save time:
 
@@ -193,63 +189,11 @@ Notes that save time:
 
 ## Test beds
 
-### scratchvm
-
-x86_64 Ubuntu 24.04, qemu-user-static, **armhf multiarch**, no display and no
-display manager — the VNC kiosk is the only output path. This is where the
-ARM32 binary is exercised without real hardware.
-
-```sh
-scp build/release/vita2native scratchvm:~/v2n/v2n-arm
-ssh scratchvm 'cd ~/v2n && ~/.local/bin/sway-vnc-kiosk run \
-  qemu-arm-static -L /usr/arm-linux-gnueabihf ./v2n-arm \
-  ~/vita-games/<TITLEID>/eboot.bin'
-```
-
-- **`sway-vnc-kiosk` is the display**: `~/.local/bin/sway-vnc-kiosk run <cmd>`
-  injects `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY=wayland-kiosk`. It is a user
-  service (`systemctl --user status sway-vnc-kiosk`) running sway on the wlroots
-  headless backend with the GLES2 renderer, which is the host's GPU here, plus
-  wayvnc, 640x480. The script is not on `PATH` for non-interactive SSH — call it
-  by full path. It replaced the Weston kiosk on this bed; `sudo
-  tools/sway-vnc-kiosk install --user <name> --no-auth` recreates it. Without
-  auth, anything that can reach port 5901 gets the keyboard and pointer.
-- **`virpipe` gives the guest a real GPU.** Wrap the binary with it and GL goes
-  through VirGL to the host's Intel GPU instead of llvmpipe — measured at ~55 fps
-  against ~1.6 fps, so it is the only way to tell a rendering bug from
-  software-rasteriser slowness:
-
-  ```sh
-  ssh scratchvm 'cd ~/v2n && ~/.local/bin/sway-vnc-kiosk run \
-    virpipe ./v2n-arm ~/vita-games/<TITLEID>/eboot.bin'
-  ```
-
-  One `virgl_test_server` backs every client: it is a user unit (`systemctl
-  --user status virpipe`) listening on `$XDG_RUNTIME_DIR/virpipe/vtest.sock`,
-  installed with `sudo tools/virpipe install --user <name>`. `virpipe run <cmd>`
-  only sets `GALLIUM_DRIVER=virpipe` and `VTEST_SOCKET_NAME` and execs, so
-  concurrent titles share the endpoint; `virpipe diagnose` probes it with
-  `eglinfo` and reports which renderer wins. The unit starts the server in its
-  default forking mode: a single-serving server (`--no-fork`) blocks the second
-  vtest connection, and vita2native opens one per guest thread that gets a
-  context — it hangs inside `eglInitialize` with no error. Restart the unit after
-  a Mesa upgrade, or clients keep talking to the `virglrenderer` it started with.
-- Everything still runs under `qemu-arm-static`, so absolute CPU speed is
-  meaningless. With `virpipe` the GL side is not emulated, so frame-rate
-  comparisons between code changes are meaningful there; they are not against
-  the real handhelds.
-- It cannot validate KMS/DRM: the i915 device has no matching armhf Mesa
-  driver, SDL aborts kmsdrm init, and `DRM_IOCTL_SET_MASTER` needs the user in
-  the `video`/`render` groups. Confirm no stray process holds DRM master
-  (`cat /sys/kernel/debug/dri/0/clients`) before blaming the code — a blocked
-  `head -c 4 /dev/dri/card0` will hold it.
-
 ### ubuntu (x86_64 Ubuntu 24.04 VM)
 
-A second x86_64 Ubuntu 24.04 VM at `ssh ubuntu`, running a
-`handbeam-session` sway/virpipe session instead of `sway-vnc-kiosk`. It does
-not have the armhf multiarch runtime installed system-wide, so a bare
-`./vita2native` through binfmt fails with
+An x86_64 Ubuntu 24.04 VM at `ssh ubuntu`, running a `handbeam-session`
+sway/virpipe session. It does not have the armhf multiarch runtime installed
+system-wide, so a bare `./vita2native` through binfmt fails with
 `arm-binfmt-P: Could not open '/lib/ld-linux-armhf.so.3'`. The repo's Debian
 armhf sysroot (`build/sysroot-armhf`, populated by `tools/debian-sysroot.py`)
 contains the armhf loader and libraries. QEMU user-mode uses it when
@@ -270,53 +214,57 @@ ssh ubuntu '/home/bachnx/.local/bin/handbeam-session run \
   inherit the caller's working directory (the loader needs `launcher.toml` in
   its cwd).
 - The session injects `WAYLAND_DISPLAY=sway-kiosk`, `GALLIUM_DRIVER=virpipe`
-  and `VTEST_SOCKET_NAME=/run/user/1000/virpipe/vtest.sock`, so no
-  `sway-vnc-kiosk` or `virpipe` wrapper is needed.
+  and `VTEST_SOCKET_NAME=/run/user/1000/virpipe/vtest.sock`, so commands started
+  via `handbeam-session run` inherit the Wayland and VirGL environment directly.
+  `handbeam-session status` reports the `virpipe` service and socket as enabled.
 - Alternatively pass the sysroot explicitly:
   `/usr/bin/qemu-arm-static -L /home/bachnx/Projects/vita2native/build/sysroot-armhf ...`.
   Setting `QEMU_LD_PREFIX` in the environment (or via `handbeam-session run
   --env`) is the same thing without changing the command.
 
-### vm (this Mac, port-forwarded)
-
-aarch64 Ubuntu 22.04 at `127.0.0.1:2222` (host alias `vm`). Useful for native
-aarch64 builds and quick sanity checks; it has no armhf userland, so it cannot
-run the ARM32 artifact.
-
 ### Orange Pi Zero 3
 
 2 GB Allwinner H618 with Mali-G31 (Panfrost), `ssh opiz3`. Runs
-`tools/sway-vnc-kiosk` (installed in `~/.local/bin`): sway on the wlroots
-**headless** backend with `WLR_RENDERER=gles2`, plus wayvnc on 640x480. Run
-titles with `sway-vnc-kiosk run …` so the Wayland environment is set. The wrapper
-is not on `PATH` for a non-interactive shell, and the loader wants the working
-directory that holds `launcher.toml`:
+`handbeam-session` (binary in `~/.local/bin`, not on a non-interactive `PATH`),
+which manages a sway session on the wlroots **headless** backend with GLES2
+(`WAYLAND_DISPLAY=sway-kiosk`, 640x480) and a `handbeam-agent` that streams the
+session. The config is `~/.config/handbeam/session.toml`; on this board
+`virpipe` is disabled because Panfrost is the real GPU. Check it with
+`handbeam-session status` and apply config changes with `handbeam-session up`.
+
+Launch titles as background tasks from the loader's directory; the session
+injects the Wayland environment, `--dir` sets the working directory (the loader
+needs `launcher.toml` in its cwd), and `--background` runs a transient
+`handbeam-task-<name>.service`. `handbeam-session tasks` lists running tasks and
+`handbeam-session kill <name>` stops one:
 
 ```sh
-ssh opiz3 'cd ~/vita2native && ~/.local/bin/sway-vnc-kiosk run \
-  ./vita2native games/<TITLEID>/eboot.bin'
+ssh opiz3 '/home/bachnx/.local/bin/handbeam-session run \
+  --name=<task> --dir=/home/bachnx/vita2native \
+  --background -- ./vita2native games/<TITLEID>/eboot.bin'
 ```
 
-- **This is the only way to get the GPU headlessly on this board.** Weston
-  13's `vnc-backend` and `rdp-backend` are pixman-only: `--backend=vnc
+- **This is the way to get the GPU headlessly on this board.** Weston 13's
+  `vnc-backend` and `rdp-backend` are pixman-only: `--backend=vnc
   --renderer=gl` initialises the GL renderer on Mali and then dies with
   "failed to create compositor backend", so the guest fell back to llvmpipe and
   ran at 9-10 fps. Under sway/GLES2 the guest reports `Mali-G31 (Panfrost)` and
   holds 57-59 fps at 640x480.
-- The headless backend has no DRM fd (`Failed to get backend DRM FD`), so the
-  compositor's last hop to wayvnc is shm: one copy per frame on top of the GPU
-  render. A real KMS output — a dummy HDMI plug, or `video=HDMI-A-1:640x480@60e`
-  on the kernel cmdline — would make that hop zero-copy.
-- Settings live in `~/.config/sway-vnc-kiosk/` (`sway.conf`, `wayvnc.conf`).
-  The generated `wayvnc.conf` is `address`/`port` only, no auth. Never add
-  `max_fps` to it: wayvnc 0.7.2 double-frees on that key. `grim` captures the
-  composited output, which is the only way to see the presentation border —
-  the guest's own frame dump does not include it.
+- The headless backend has no DRM fd (`Failed to get backend DRM FD`), so
+  presentation has an extra compositor capture step instead of a zero-copy
+  scanout. A real KMS output — a dummy HDMI plug, or
+  `video=HDMI-A-1:640x480@60e` on the kernel cmdline — would make that hop
+  zero-copy.
+- `handbeam-agent` listens on `[::]:8480` with its PSK file in
+  `~/.config/handbeam/psk`; `handbeam-session status` reports agent health.
+  Session settings (`[display]`, `[virpipe]`, `[agent]`, `[tasks]`) live in
+  `~/.config/handbeam/session.toml`.
 - **This board hard-hangs on asset-heavy loads** (SSH banner times out, ping and
-  TCP still fine, needs a power cycle). See `ISSUES.md` I-15: run with
-  `VITA2NATIVE_DEBUG_FINISH_PER_FRAME=1`, a cgroup memory cap, and logs on disk rather
-  than tmpfs. Do not assume a `dummy`-driver run is cheap — the guest still
-  loads and decodes every asset.
+  TCP still fine, needs a power cycle). See `ISSUES.md` I-15: handbeam tasks are
+  capped at `MemoryMax=1G` via `[tasks] memory_max = "1G"`; run with
+  `VITA2NATIVE_DEBUG_FINISH_PER_FRAME=1` and logs on disk rather than tmpfs. Do
+  not assume a `dummy`-driver run is cheap — the guest still loads and decodes
+  every asset.
 
 ### R36S
 
@@ -354,8 +302,8 @@ at 640x480.
   is installed but `libEGL.so.1` and `libGLESv2.so.2` are symlinks to
   `libmali-bifrost-g31-rxp0-gbm.so`, for both armhf and aarch64.
 - **This is now the direct KMS/DRM bed**, not a Wayland one: no sway, no
-  wayvnc, no X11, and `apt` lists are empty until `apt update`. The panel is
-  scanned out directly, which is what the KMS presenter is for.
+  Wayland screencast agent, no X11, and `apt` lists are empty until `apt update`.
+  The panel is scanned out directly, which is what the KMS presenter is for.
 - `/dev/uinput` is `0600 root:root` until EmulationStation's launcher runs
   `chmod 666` on it, so `tests/uinput_pad` needs `sudo`.
 - The image identifies itself as `RG351MP rotated` in `~/.config/.DEVICE` and
