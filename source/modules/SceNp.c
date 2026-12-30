@@ -235,6 +235,42 @@ EXPORT(SceNpBasic, 0x20146AEC, int, sceNpBasicCheckCallback, void)
     return 0;
 }
 
+EXPORT(SceNpBasic, 0x3ADE3628, int, sceNpBasicRegisterInGameDataMessageHandler, void)
+{
+    NP_LOG("sceNpBasicRegisterInGameDataMessageHandler");
+    return 0;
+}
+
+EXPORT(SceNpBasic, 0x363FF161, int, sceNpBasicUnregisterInGameDataMessageHandler, void)
+{
+    NP_LOG("sceNpBasicUnregisterInGameDataMessageHandler");
+    return 0;
+}
+
+EXPORT(SceNpBasic, 0x7A5020A5, int, sceNpBasicSendInGameDataMessage, void)
+{
+    NP_LOG("sceNpBasicSendInGameDataMessage");
+    return 0;
+}
+
+EXPORT(SceNpBasic, 0x364531A8, int, sceNpBasicGetPlaySessionLog, void)
+{
+    NP_LOG("sceNpBasicGetPlaySessionLog");
+    return 0;
+}
+
+EXPORT(SceNpBasic, 0xFB0F7FDF, int, sceNpBasicGetPlaySessionLogSize, void)
+{
+    NP_LOG("sceNpBasicGetPlaySessionLogSize");
+    return 0;
+}
+
+EXPORT(SceNpBasic, 0x3B0A7F47, int, sceNpBasicRecordPlaySessionLog, void)
+{
+    NP_LOG("sceNpBasicRecordPlaySessionLog");
+    return 0;
+}
+
 /* ------------------------------------------------------------ SceNpScore */
 
 EXPORT(SceNpScore, 0x0433069F, int, sceNpScoreInit, void)
